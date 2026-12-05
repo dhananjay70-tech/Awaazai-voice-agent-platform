@@ -142,12 +142,12 @@ describe('application shell', () => {
   it('labels sections that have no backend yet and leaves working ones unlabelled', async () => {
     renderApp('/dashboard')
     const sidebar = within(await screen.findByRole('navigation', { name: 'Main' }))
-    for (const label of ['Knowledge Base', 'Tools', 'Workflows', 'Integrations', 'Conversations', 'Users', 'Tests', 'Analytics', 'Phone Numbers']) {
+    for (const label of ['Deployment']) {
       const link = sidebar.getByRole('link', { name: new RegExp(`^${label}`) })
       expect(link.getAttribute('aria-label')).toBe(`${label} (coming soon)`)
       expect(link.textContent).toMatch(/Soon/)
     }
-    for (const label of ['Home', 'Agents', 'Playground', 'Voices']) expect(sidebar.getByRole('link', { name: new RegExp(`^${label}`) }).textContent).not.toMatch(/Soon/)
+    for (const label of ['Home', 'Agents', 'Playground', 'Knowledge Base', 'Tools', 'Workflows', 'Integrations', 'Voices', 'Users', 'Conversations', 'Tests', 'Analytics', 'Phone Numbers']) expect(sidebar.getByRole('link', { name: new RegExp(`^${label}`) }).textContent).not.toMatch(/Soon/)
   })
 
   it('a collapsed sidebar keeps accessible names and shows tooltips', async () => {

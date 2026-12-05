@@ -10,11 +10,28 @@ import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
 import { EmptyState, ErrorState } from '../components/ui/States.jsx'
 import { useToast } from '../components/ui/ToastContext.js'
 import { useResource } from '../hooks/useResource.js'
+import { useWorkspaces } from '../hooks/useWorkspaces.js'
+import WorkspaceSwitcher from '../components/workspaces/WorkspaceSwitcher.jsx'
+import { useActiveWorkspaceId } from '../utils/workspaces.js'
 import { AGENTS_PAGE_SIZE } from '../api/agents.js'
 
+/** Agents of the workspace being worked in (the personal one unless a team workspace was picked). */
 export default function AgentsPage() {
+  const workspaceId = useActiveWorkspaceId()
+  const { workspaces, active, select } = useWorkspaces()
+  // A team workspace id, or undefined for the personal one. Until the list has loaded, the remembered choice is used.
+  const teamId = active ? (active.is_personal ? undefined : active.id) : workspaceId || undefined
+  return (
+    <>
+      <WorkspaceSwitcher workspaces={workspaces} active={active} onSelect={select} />
+      <AgentsList key={teamId ?? 'personal'} workspaceId={teamId} />
+    </>
+  )
+}
+
+function AgentsList({ workspaceId }) {
   const toast = useToast()
-  const fetchFirstPage = useCallback((signal) => api.agents.list({ limit: AGENTS_PAGE_SIZE, offset: 0 }, { signal }), [])
+  const fetchFirstPage = useCallback((signal) => api.agents.list({ limit: AGENTS_PAGE_SIZE, offset: 0, workspaceId }, { signal }), [workspaceId])
   const { data: firstPage, error, loading, reload, setData } = useResource(fetchFirstPage)
 
   const [more, setMore] = useState([])
@@ -58,7 +75,7 @@ export default function AgentsPage() {
     setLoadingMore(true)
     setMoreError(null)
     try {
-      const page = await api.agents.list({ limit: AGENTS_PAGE_SIZE, offset: agents.length })
+      const page = await api.agents.list({ limit: AGENTS_PAGE_SIZE, offset: agents.length, workspaceId })
       setMore((current) => [...current, ...page])
       setLastPageFull(page.length === AGENTS_PAGE_SIZE)
     } catch (loadError) {

@@ -162,7 +162,8 @@ def test_tts_defaults():
     s = make_settings()
     assert s.deepgram_tts_url == "https://api.deepgram.com/v1/speak"
     assert s.deepgram_tts_model == "aura-2-thalia-en"
-    assert s.tts_allowed_voices == {"aura-2-thalia-en"}
+    # the default model plus every documented Aura-2 voice may be requested by name
+    assert {"aura-2-thalia-en", "aura-2-zeus-en", "aura-2-andromeda-en"} <= s.tts_allowed_voices
     assert s.tts_max_text_chars == 2000 and s.tts_max_concurrent_requests == 4
 
 
@@ -187,5 +188,7 @@ def test_invalid_tts_settings_are_rejected_at_startup(overrides):
 
 
 def test_localhost_http_url_and_extra_voices_are_accepted():
-    s = make_settings(deepgram_tts_url="http://127.0.0.1:9999/v1/speak", deepgram_tts_voices="aura-2-zeus-en, aura-asteria-en")
-    assert s.tts_allowed_voices == {"aura-2-thalia-en", "aura-2-zeus-en", "aura-asteria-en"}
+    # aura-2-odin-en is a well-formed id that is not in the published Aura-2 catalogue: only SARVAM/DEEPGRAM_TTS_VOICES adds it
+    s = make_settings(deepgram_tts_url="http://127.0.0.1:9999/v1/speak", deepgram_tts_voices="aura-2-odin-en")
+    assert {"aura-2-thalia-en", "aura-2-odin-en"} <= s.tts_allowed_voices
+    assert "aura-2-odin-en" not in make_settings().tts_allowed_voices

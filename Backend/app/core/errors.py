@@ -96,6 +96,156 @@ class VoiceAgentTimeoutError(AppError):
     message = "The VoiceAgent service did not respond in time"
 
 
+class VoiceAgentUpstreamError(AppError):
+    """The VoiceAgent service answered, but the request failed (bad voice, TTS not configured, provider error...).
+
+    The upstream code/message are written to be shown to users, so they are passed through (length-capped).
+    """
+
+    status_code = 502
+    code = "voice_agent_error"
+    message = "The voice service could not generate the audio."
+
+    def __init__(self, upstream_status: int, code: str | None, message: str | None) -> None:
+        safe_code = code if code and code.replace("_", "").isalnum() and len(code) <= 40 else "voice_agent_error"
+        safe_message = (message or self.message)[:200]
+        super().__init__(safe_message, details={"upstream_status": upstream_status, "code": safe_code})
+        if 400 <= upstream_status < 500:
+            self.status_code = upstream_status
+        self.code = safe_code if safe_code != "voice_agent_error" else self.code
+
+
+class EmbeddingNotConfiguredError(AppError):
+    status_code = 503
+    code = "embedding_not_configured"
+    message = "Knowledge base embeddings are not configured. Set GEMINI_API_KEY in Backend/.env and restart the backend."
+
+
+class EmbeddingProviderError(AppError):
+    status_code = 502
+    code = "embedding_failed"
+    message = "The embedding provider failed. Please try again."
+
+
+class EmbeddingRateLimitedError(EmbeddingProviderError):
+    status_code = 503
+    code = "embedding_rate_limited"
+    message = "The embedding provider is rate limiting requests. Please try again in a minute."
+
+
+class SourceLimitError(AppError):
+    status_code = 409
+    code = "knowledge_source_limit"
+    message = "You have reached the maximum number of knowledge sources. Delete one before adding another."
+
+
+class SourceBusyError(AppError):
+    status_code = 409
+    code = "knowledge_source_busy"
+    message = "This source is still being processed."
+
+
+class SourceConflictError(AppError):
+    status_code = 409
+    code = "knowledge_source_exists"
+    message = "This website has already been added."
+
+
+class FileTooLargeError(AppError):
+    status_code = 413
+    code = "file_too_large"
+    message = "The file is too large."
+
+
+class UnsupportedFileError(AppError):
+    status_code = 415
+    code = "unsupported_file_type"
+    message = "Unsupported file. Upload a PDF, TXT or CSV file."
+
+
+class InvalidFileError(AppError):
+    status_code = 422
+    code = "invalid_file"
+    message = "The file could not be read."
+
+
+class UnsafeUrlError(AppError):
+    status_code = 422
+    code = "url_not_allowed"
+    message = "This URL is not allowed."
+
+
+class WebsiteFetchError(AppError):
+    status_code = 422
+    code = "website_fetch_failed"
+    message = "The website could not be fetched."
+
+
+class ToolConfigError(AppError):
+    status_code = 422
+    code = "tool_config_invalid"
+    message = "The tool configuration is not valid."
+
+
+class ToolNameConflictError(AppError):
+    status_code = 409
+    code = "tool_name_conflict"
+    message = "You already have a tool with this name."
+
+
+class ToolLimitError(AppError):
+    status_code = 409
+    code = "tool_limit"
+    message = "You have reached the maximum number of tools. Delete one before adding another."
+
+
+class ToolSecretsNotConfiguredError(AppError):
+    status_code = 503
+    code = "tools_secrets_not_configured"
+    message = (
+        "Secrets cannot be stored because TOOLS_ENCRYPTION_KEY is not set in Backend/.env. Generate one with: "
+        'python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" '
+        "and restart the backend."
+    )
+
+
+class ToolNotAvailableError(AppError):
+    status_code = 404
+    code = "tool_not_available"
+    message = "This tool is not available to this agent."
+
+
+class IntegrationCredentialsError(AppError):
+    status_code = 422
+    code = "integration_credentials_invalid"
+    message = "The credentials were not accepted."
+
+
+class WorkflowNameConflictError(AppError):
+    status_code = 409
+    code = "workflow_name_conflict"
+    message = "You already have a workflow with this name."
+
+
+class WorkflowLimitError(AppError):
+    status_code = 409
+    code = "workflow_limit"
+    message = "You have reached the maximum number of workflows. Delete one before adding another."
+
+
+class WorkflowBusyError(AppError):
+    status_code = 429
+    code = "workflow_busy"
+    message = "Too many workflows are running right now. Wait for one to finish and try again."
+    headers = {"Retry-After": "5"}
+
+
+class WorkflowConfigError(AppError):
+    status_code = 422
+    code = "workflow_invalid"
+    message = "The workflow is not valid."
+
+
 def _error_response(
     request: Request,
     status_code: int,
@@ -183,3 +333,87 @@ def register_exception_handlers(app: FastAPI) -> None:
         response = _error_response(request, 500, "internal_error", "Internal server error")
         apply_security_headers(response, request, request.app.state.settings)
         return response
+
+
+class ConversationClosedError(AppError):
+    status_code = 409
+    code = "conversation_closed"
+    message = "This conversation has already ended, so no more messages can be added."
+
+
+class InvalidConversationTransitionError(AppError):
+    status_code = 409
+    code = "invalid_state_transition"
+    message = "That conversation has already ended with a different status."
+
+
+class ConversationFullError(AppError):
+    status_code = 409
+    code = "conversation_full"
+    message = "This conversation has reached its maximum number of saved messages."
+
+
+class ForbiddenError(AppError):
+    status_code = 403
+    code = "forbidden"
+    message = "You do not have permission to do that in this workspace."
+
+
+class EmailNotConfiguredError(AppError):
+    status_code = 503
+    code = "email_not_configured"
+    message = "Email delivery is not configured on this server, so invitations cannot be sent. Set SMTP_HOST and SMTP_FROM in Backend/.env."
+
+
+class EmailDeliveryFailedError(AppError):
+    status_code = 502
+    code = "email_delivery_failed"
+    message = "The invitation email could not be delivered. No invitation was created."
+
+
+class InvitationInvalidError(AppError):
+    status_code = 400
+    code = "invitation_invalid"
+    message = "This invitation is no longer valid. Ask for a new one."
+
+
+class InvitationExpiredError(AppError):
+    status_code = 410
+    code = "invitation_expired"
+    message = "This invitation has expired. Ask for a new one."
+
+
+class InvitationWrongAccountError(AppError):
+    status_code = 403
+    code = "invitation_wrong_account"
+    message = "This invitation was sent to a different email address. Sign in with the invited account."
+
+
+class InvitationExistsError(AppError):
+    status_code = 409
+    code = "invitation_exists"
+    message = "There is already a pending invitation for this email. Resend or cancel it instead."
+
+
+class AlreadyMemberError(AppError):
+    status_code = 409
+    code = "already_member"
+    message = "This person is already a member of the workspace."
+
+
+class LastOwnerError(AppError):
+    status_code = 409
+    code = "last_owner"
+    message = "A workspace must keep at least one owner. Make someone else an owner first."
+
+
+class PersonalWorkspaceError(AppError):
+    status_code = 409
+    code = "personal_workspace"
+    message = "A personal workspace cannot have other members. Create a team workspace to collaborate."
+
+
+class WorkspaceLimitError(AppError):
+    status_code = 409
+    code = "workspace_limit"
+    message = "You have reached the maximum number of workspaces."

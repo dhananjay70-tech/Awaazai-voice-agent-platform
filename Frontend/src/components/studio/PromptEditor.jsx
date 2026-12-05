@@ -72,7 +72,7 @@ export default function PromptEditor({ value, savedValue, error, onChange }) {
           <li>Say who the agent is and who it is talking to.</li>
           <li>Describe the task, the tone, and how long answers should be: short sentences work best when spoken.</li>
           <li>List what the agent must never do, and when it should hand over to a person.</li>
-          <li>Put the facts it needs (opening hours, policies) in the prompt: knowledge sources are not available yet.</li>
+          <li>Keep the prompt for role, tone and rules. Put the facts it needs (opening hours, policies, prices) in the Knowledge Base tab instead.</li>
         </ul>
       </details>
 

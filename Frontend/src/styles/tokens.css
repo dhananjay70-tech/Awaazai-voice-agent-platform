@@ -1,17 +1,17 @@
 /* Design tokens: every page and component reads from these variables. */
 :root {
   /* Surfaces */
-  --color-bg: #101010;
-  --color-bg-raised: #171717;
-  --color-surface: #1c1c1c;
-  --color-surface-2: #232323;
-  --color-surface-3: #2b2b2b;
-  --color-overlay: rgb(0 0 0 / 70%);
+  --color-bg: #0a0d14;
+  --color-bg-raised: #0e121b;
+  --color-surface: #131824;
+  --color-surface-2: #192031;
+  --color-surface-3: #222b40;
+  --color-overlay: rgb(3 6 12 / 72%);
 
   /* Text */
-  --color-text: #ededed;
-  --color-text-secondary: #b0b0b0;
-  --color-text-muted: #8f8f8f;
+  --color-text: #e9edf5;
+  --color-text-secondary: #aeb7c9;
+  --color-text-muted: #8893aa;
 
   /* Accent (teal / emerald) */
   --color-accent: #14b8a6;
@@ -21,8 +21,8 @@
   --color-on-accent: #031b18;
 
   /* Borders and focus */
-  --color-border: #303030;
-  --color-border-strong: #424242;
+  --color-border: #222a3b;
+  --color-border-strong: #333e57;
   --color-focus: #5eead4;
   --focus-ring: 0 0 0 3px rgb(94 234 212 / 45%);
 
@@ -35,6 +35,12 @@
   --color-error-soft: rgb(248 113 113 / 13%);
   --color-info: #60a5fa;
   --color-info-soft: rgb(96 165 250 / 13%);
+
+  /* Brand gradients and glow */
+  --gradient-brand: linear-gradient(135deg, #5eead4 0%, #14b8a6 45%, #6366f1 130%);
+  --gradient-card: linear-gradient(180deg, rgb(255 255 255 / 4%), rgb(255 255 255 / 0%) 60%), var(--color-surface);
+  --glow-accent: 0 0 0 1px rgb(45 212 191 / 30%), 0 8px 28px rgb(20 184 166 / 18%);
+  --color-hover-wash: rgb(148 163 184 / 8%);
 
   /* Typography */
   --font-sans: 'Inter', system-ui, 'Segoe UI', Roboto, sans-serif;
@@ -62,12 +68,12 @@
   /* Radius */
   --radius-sm: 8px;
   --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 18px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
   --radius-pill: 999px;
 
   /* Shadows */
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 30%);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 30%), 0 0 0 1px rgb(255 255 255 / 2%) inset;
   --shadow-md: 0 8px 24px rgb(0 0 0 / 28%);
   --shadow-lg: 0 24px 60px rgb(0 0 0 / 40%);
 

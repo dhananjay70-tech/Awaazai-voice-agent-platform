@@ -172,3 +172,77 @@ def test_update_cannot_null_required_fields(client, alice):
     agent_id = create(client, alice).json()["id"]
     assert client.patch(f"{URL}/{agent_id}", json={"name": None}, headers=alice).status_code == 422
     assert client.patch(f"{URL}/{agent_id}", json={"system_prompt": ""}, headers=alice).status_code == 422
+
+
+# ------------------------------------------------------------------ list regressions ("Your agents" page 500)
+
+def test_list_is_empty_for_a_user_with_no_agents(client, alice):
+    response = client.get(URL, headers=alice)
+    assert response.status_code == 200 and response.json() == []
+
+
+def test_a_created_agent_appears_in_the_list_with_every_field_the_frontend_reads(client, alice):
+    created = create(client, alice, name="Guru Ji").json()
+    listed = client.get(URL, headers=alice).json()
+    assert [a["id"] for a in listed] == [created["id"]]
+    assert {"id", "name", "description", "system_prompt", "language", "voice_config", "knowledge_strict", "is_active",
+            "created_at", "updated_at"} <= set(listed[0])
+    assert listed[0]["knowledge_strict"] is True
+
+
+@pytest.mark.parametrize("header", ["Bearer not-a-jwt", "Bearer ", "Basic abc", "Bearer a.b.c"])
+def test_list_with_a_bad_token_is_401_not_500(client, header):
+    response = client.get(URL, headers={"Authorization": header})
+    assert response.status_code == 401
+    assert response.json()["error"]["request_id"]
+
+
+def test_list_with_an_expired_token_is_401(client, settings):
+    from datetime import datetime, timedelta, timezone
+
+    import jwt
+
+    from app.core.security import JWT_ALGORITHM
+
+    token = jwt.encode({"sub": str(uuid.uuid4()), "exp": datetime.now(timezone.utc) - timedelta(minutes=5)},
+                       settings.jwt_secret.get_secret_value() if hasattr(settings.jwt_secret, "get_secret_value") else settings.jwt_secret,
+                       algorithm=JWT_ALGORITHM)
+    assert client.get(URL, headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_agent_list_still_works_after_knowledge_sources_are_attached(client, alice, mallory, database):
+    """Attaching knowledge adds rows in a join table; the agent list must be unaffected and still owner-scoped."""
+    from app.models.knowledge import AgentKnowledgeSource, KnowledgeSource
+
+    created = create(client, alice, name="Guru Ji").json()
+    agent, owner = uuid.UUID(created["id"]), uuid.UUID(created["owner_id"])
+    with database.open_session() as db:
+        source = KnowledgeSource(owner_id=owner, kind="file", name="resume.txt", status="ready")
+        db.add(source)
+        db.flush()
+        db.add(AgentKnowledgeSource(agent_id=agent, source_id=source.id))
+        db.commit()
+    listed = client.get(URL, headers=alice).json()
+    assert [a["id"] for a in listed] == [str(agent)]
+    assert client.get(URL, headers=mallory).json() == []
+
+
+def test_a_failing_database_query_is_a_logged_500_with_a_request_id_and_no_internals(client, alice, caplog, monkeypatch):
+    """The real failure was `column agents.knowledge_strict does not exist`: it must be diagnosable in the server log
+    under the request id, and the browser must see only a generic message (no SQL, no column names)."""
+    import logging
+
+    from sqlalchemy.exc import ProgrammingError
+    from sqlalchemy.orm import Session
+
+    def boom(self, *args, **kwargs):
+        raise ProgrammingError("SELECT agents.knowledge_strict FROM awaazai.agents", {}, Exception("column agents.knowledge_strict does not exist"))
+
+    caplog.set_level(logging.ERROR)
+    monkeypatch.setattr(Session, "scalars", boom)
+    response = client.get(URL, headers=alice)
+    assert response.status_code == 500
+    error = response.json()["error"]
+    assert error["code"] == "internal_error" and error["message"] == "Internal server error" and error["request_id"]
+    assert "knowledge_strict" not in response.text and "SELECT" not in response.text and "awaazai" not in response.text
+    assert "ProgrammingError" in caplog.text and error["request_id"] in caplog.text

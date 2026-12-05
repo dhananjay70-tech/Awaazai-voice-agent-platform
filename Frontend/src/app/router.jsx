@@ -4,6 +4,7 @@ import AppShell from '../components/layout/AppShell.jsx'
 import PublicLayout from '../components/layout/PublicLayout.jsx'
 import AgentStudio from '../pages/agent/AgentStudio.jsx'
 import AgentsPage from '../pages/AgentsPage.jsx'
+import AcceptInvitationPage from '../pages/AcceptInvitationPage.jsx'
 import AgentTalkPage from '../pages/AgentTalkPage.jsx'
 import AnalyticsPage from '../pages/AnalyticsPage.jsx'
 import ConversationsPage from '../pages/ConversationsPage.jsx'
@@ -46,6 +47,8 @@ export const routes = [
           { path: '/register', element: <RegisterPage /> },
         ],
       },
+      // Opened from an invitation email; handles signed-out visitors itself (sign in, then come back).
+      { path: '/invitations/accept', element: <AcceptInvitationPage /> },
       // The original standalone voice test page: local development only, it refuses non-loopback voice URLs.
       { path: '/voice-test', element: <VoiceTestPage /> },
       {

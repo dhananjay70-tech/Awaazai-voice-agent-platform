@@ -1,8 +1,10 @@
 import { Eraser, Mic, Play, RotateCcw, Send, Square, StopCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { session as authSession } from '../../auth/session.js'
 import { useMicrophonePermission } from '../../hooks/useMicrophonePermission.js'
 import { PLAYGROUND_STATES, playgroundStateKey, turnToEntry } from '../../voice/playgroundState.js'
 import { useVoiceClient } from '../../voice/useVoiceClient.js'
+import { createAgentSession, endAgentSession } from '../../voice/voiceSession.js'
 import { MAX_TEXT_CHARS } from '../../voice/voiceProtocol.js'
 import Alert from '../ui/Alert.jsx'
 import Button from '../ui/Button.jsx'
@@ -26,7 +28,7 @@ function formatMs(value) {
  * `url` must already have passed validateVoiceUrl. A session is opened explicitly (never on page load); the voice client
  * connects for each turn and closes afterwards.
  */
-export default function LivePlayground({ url, voiceLanguage, agentName, languageText, compact = false }) {
+export default function LivePlayground({ url, voiceLanguage, agentName, languageText, agent = null, compact = false }) {
   const [session, setSession] = useState('closed') // closed | open | ended
   const [mode, setMode] = useState('speak')
   const [typed, setTyped] = useState('')
@@ -38,7 +40,21 @@ export default function LivePlayground({ url, voiceLanguage, agentName, language
   const nextId = useRef(1)
   const logRef = useRef(null)
 
+  // With a saved agent, each new conversation is first bound to it (its prompt and knowledge); without one it is a
+  // general test. The signed-in token goes only to the local voice service, which uses it to read this agent's knowledge.
+  const [grounding, setGrounding] = useState(null) // what VoiceAgent said about knowledge when it prepared the session
+  const prepareSession = agent
+    ? async (language) => {
+        const info = await createAgentSession({ wsUrl: url, agent, voiceLanguage: language, token: authSession.getToken() })
+        setGrounding(info)
+        return info.sessionId
+      }
+    : undefined
+  const reportCallEnd = agent ? (sessionId) => endAgentSession({ wsUrl: url, sessionId }) : undefined // a saved-agent conversation ending triggers its call-ended workflows
+
   const { state, busy, speaking, start, stop, cancel, sendText, newConversation } = useVoiceClient(url, {
+    prepareSession,
+    endSession: reportCallEnd,
     onTurnComplete: (finished) => {
       const entry = turnToEntry(finished, { mode: modeRef.current, typedText: lastTextRef.current })
       if (entry) setHistory((current) => [...current, { id: nextId.current++, ...entry }])
@@ -61,6 +77,7 @@ export default function LivePlayground({ url, voiceLanguage, agentName, language
   }, [history, state.replyText, state.partial, state.finals])
 
   function startSession() {
+    setGrounding(null)
     if (session === 'ended') setHistory([]) // a new session starts with a clean transcript
     newConversation()
     setSession('open')
@@ -255,6 +272,49 @@ export default function LivePlayground({ url, voiceLanguage, agentName, language
               </li>
             ))}
           </ul>
+        )}
+        {grounding && !grounding.knowledgeEnabled && (
+          <Alert tone="warning" title="This agent’s knowledge is not being used">
+            Answers will come from the prompt alone, so the agent may ask you for details that are in your documents. Cause: {grounding.knowledgeProblem}.
+          </Alert>
+        )}
+        {grounding && !grounding.historyEnabled && (
+          <Alert tone="warning" title="This conversation will not be saved">
+            It will not appear on the Conversations page. Cause: {grounding.historyProblem ?? 'the voice service did not confirm that it can save it'}.
+          </Alert>
+        )}
+        {state.knowledge && state.phase === 'done' && grounding?.knowledgeEnabled !== false && (
+          <p className="field-hint" role="status">
+            {state.knowledge.enabled === false
+              ? 'Knowledge was not used for this answer.'
+              : state.knowledge.passages > 0
+                ? `Answered using ${state.knowledge.passages} passage${state.knowledge.passages === 1 ? '' : 's'} from the agent’s knowledge.`
+                : state.knowledge.searched_sources > 0
+                  ? 'The agent’s knowledge was searched but nothing relevant was found.'
+                  : state.knowledge.attached_sources > 0
+                    ? 'This agent has sources attached, but none are ready (still processing or failed), so the answer could not be checked against them.'
+                    : 'This agent has no ready knowledge sources attached.'}
+          </p>
+        )}
+        {state.knowledge && state.phase === 'done' && state.knowledge.sources?.length > 0 && (
+          <div className="field-hint" aria-label="Sources used for this answer">
+            Sources:
+            <ul>
+              {state.knowledge.sources.map((source) => (
+                <li key={source.name}>
+                  {source.name}
+                  {source.sections?.length > 0 && ` · ${source.sections.join(', ')}`}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {state.tools && state.phase === 'done' && (state.tools.calls?.length > 0 || state.tools.ok === false) && (
+          <p className="field-hint" role="status" aria-label="Tools used for this answer">
+            {state.tools.calls?.length > 0
+              ? `Tools used: ${state.tools.calls.map((call) => `${call.name} (${call.status === 'success' ? 'ran' : call.status === 'confirmation_required' ? 'waiting for your confirmation' : 'failed'})`).join(', ')}.`
+              : 'The agent’s tools could not be used for this answer.'}
+          </p>
         )}
         {state.metrics && !compact && (
           <dl className="metric-grid" aria-label="Timings for the last turn">

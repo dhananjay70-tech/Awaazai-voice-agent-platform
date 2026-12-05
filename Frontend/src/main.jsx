@@ -11,6 +11,7 @@ import './styles/app.css'
 import './styles/landing.css'
 import './styles/studio.css'
 import './styles/sidebar.css'
+import './styles/polish.css'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

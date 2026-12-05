@@ -137,6 +137,9 @@ class VoiceSessionCreateRequest(BaseModel):
     system_prompt: str | None = Field(default=None, max_length=10_000)
     language: Language | None = None
     voice: str | None = Field(default=None, max_length=100)
+    # Automated agent tests (Backend only): the session runs the real prompt, knowledge and tools but is NOT recorded in Conversations
+    # and does not trigger the agent's call-started / call-ended workflows.
+    test_mode: bool = False
 
 
 class VoiceSessionResponse(BaseModel):
@@ -144,6 +147,10 @@ class VoiceSessionResponse(BaseModel):
     agent_id: str | None = None
     language: str
     voice: str | None = None
+    knowledge_enabled: bool = False
+    knowledge_problem: str | None = None
+    history_enabled: bool = False
+    history_problem: str | None = None
 
 
 class VoiceTextMessage(BaseModel):

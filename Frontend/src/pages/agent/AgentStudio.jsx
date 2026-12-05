@@ -315,11 +315,11 @@ function Studio({ agent, setAgent }) {
       <div className={`studio-body${panelOpen ? ' has-panel' : ''}`}>
         <div className="studio-main" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${tab}`}>
           {tab === 'agent' && <AgentTab agent={agent} form={form} errors={errors} set={set} setField={setField} />}
-          {tab === 'workflow' && <WorkflowTab />}
+          {tab === 'workflow' && <WorkflowTab agent={agent} />}
           {tab === 'knowledge' && <KnowledgeTab agent={agent} />}
           {tab === 'analysis' && <AnalysisTab />}
-          {tab === 'tools' && <ToolsTab />}
-          {tab === 'tests' && <TestsTab />}
+          {tab === 'tools' && <ToolsTab agent={agent} />}
+          {tab === 'tests' && <TestsTab agentId={agent.id} />}
           {tab === 'widget' && <WidgetTab agent={agent} />}
           {tab === 'security' && <SecurityTab />}
           {tab === 'advanced' && <AdvancedTab onOpenAgentTab={() => openTab('agent')} />}
@@ -337,6 +337,7 @@ function Studio({ agent, setAgent }) {
               {dirty && <p className="field-hint">The test uses the saved agent, not your unsaved edits.</p>}
               <VoiceTestPanel
                 compact
+                agent={agent}
                 agentName={agent.name}
                 languageText={languageLabel(agent.language)}
                 voiceLanguage={voiceLanguage}

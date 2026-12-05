@@ -91,6 +91,8 @@ export function reduceEvent(state, event) {
           transcriptMs: event.transcript_ms,
           totalMs: event.total_ms,
         },
+        knowledge: event.knowledge ?? null, // { enabled, passages, searched_sources, reason? } of this answer
+        tools: event.tools ?? null, // { enabled, ok, available, calls: [{ name, status }] } of this answer
       }
     default:
       return state

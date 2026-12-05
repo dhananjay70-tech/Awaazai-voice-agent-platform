@@ -9,12 +9,16 @@ export const BUSY_PHASES = ['requesting-mic', 'connecting', 'listening', 'proces
  * React glue only: all behaviour lives in VoiceClient. The client is created per URL and always disposed on unmount.
  * `onTurnComplete(state)` (optional) is called once each time a turn reaches `done`, so a screen can keep a transcript.
  */
-export function useVoiceClient(url, { onTurnComplete } = {}) {
+export function useVoiceClient(url, { onTurnComplete, prepareSession, endSession } = {}) {
   const [state, setState] = useState(initialState)
   const clientRef = useRef(null)
   const completeRef = useRef(onTurnComplete)
+  const prepareRef = useRef(prepareSession)
+  const endRef = useRef(endSession)
   useEffect(() => {
     completeRef.current = onTurnComplete // always the latest callback, without recreating the client
+    prepareRef.current = prepareSession
+    endRef.current = endSession
   })
 
   useEffect(() => {
@@ -27,6 +31,8 @@ export function useVoiceClient(url, { onTurnComplete } = {}) {
         lastPhase = next.phase
       },
       deps: { createPlayer: createBrowserPlayerFactory(new Audio()) },
+      prepareSession: (language) => (prepareRef.current ? prepareRef.current(language) : null),
+      endSession: (sessionId) => endRef.current?.(sessionId),
     })
     clientRef.current = client
     return () => {

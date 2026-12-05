@@ -7,8 +7,55 @@ This harness drives the real app (including its middleware) through the raw ASGI
 
 import asyncio
 import json
+from contextlib import contextmanager
+
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 TIMEOUT = 3.0  # every wait is bounded: a regression must fail fast, never hang the suite
+
+
+class _WsSession:
+    """Starlette's test websocket yields raw ASGI messages from receive(); tests expect parsed events instead."""
+
+    def __init__(self, session) -> None:
+        self._session = session
+
+    def send_json(self, data) -> None:
+        self._session.send_json(data)
+
+    def send_text(self, text: str) -> None:
+        self._session.send_text(text)
+
+    def send_bytes(self, data: bytes) -> None:
+        self._session.send_bytes(data)
+
+    def _message(self):
+        message = self._session.receive()
+        if message["type"] == "websocket.close":
+            raise WebSocketDisconnect(message.get("code", 1000), message.get("reason") or "")
+        assert message["type"] == "websocket.send", message
+        return message
+
+    def receive(self):
+        message = self._message()
+        if message.get("bytes") is not None:
+            return message["bytes"]
+        return json.loads(message["text"])
+
+    def receive_json(self):
+        while True:  # binary audio frames interleave with the JSON events; callers asking for JSON skip them
+            message = self._message()
+            if message.get("bytes") is None:
+                return json.loads(message["text"])
+
+
+@contextmanager
+def connect_ws(app, path: str = "/voice/stream"):
+    """A synchronous websocket session for tests written in the starlette style (send_json/receive_json/receive)."""
+    with TestClient(app) as client:
+        with client.websocket_connect(path) as session:
+            yield _WsSession(session)
 
 
 def parse_sse(raw: bytes) -> list[tuple[str, dict]]:
@@ -138,10 +185,11 @@ class WsCall:
         self.close_code: int | None = None
         self.rejected = False
         self.closed = False
+        path, _, query = path.partition("?")
         raw_headers = [(b"host", b"test")] + [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
         scope = {
             "type": "websocket", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1",
-            "scheme": "ws", "path": path, "raw_path": path.encode(), "query_string": b"", "headers": raw_headers,
+            "scheme": "ws", "path": path, "raw_path": path.encode(), "query_string": query.encode(), "headers": raw_headers,
             "client": ("127.0.0.1", 50001), "server": ("test", 80), "subprotocols": [], "state": {},
         }
         self._incoming.put_nowait({"type": "websocket.connect"})

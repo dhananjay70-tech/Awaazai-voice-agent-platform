@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request
 
 from app.schemas import TtsRequest
+from app.tts.catalogue import catalogue_for
 from app.tts.response import AudioStreamResponse
 from app.tts.service import TtsService
 
@@ -27,3 +28,13 @@ async def tts_stream(payload: TtsRequest, request: Request) -> AudioStreamRespon
     service: TtsService = request.app.state.tts_service
     chunks = service.prepare(text=payload.text, language=payload.language, voice=payload.voice)
     return AudioStreamResponse(chunks, media_type=service.content_type, send_timeout_seconds=service.send_timeout)
+
+
+@router.get("/tts/voices")
+async def tts_voices(request: Request) -> dict:
+    """The configured TTS provider's voice catalogue (ids, names, languages, gender where the provider publishes it).
+
+    Names and metadata only — never API keys. `configured=false` means the provider's key is not set, so synthesis
+    (and preview) will report tts_not_configured until it is.
+    """
+    return catalogue_for(request.app.state.settings)

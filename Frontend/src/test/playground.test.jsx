@@ -6,7 +6,7 @@ import { renderApp, resetApi } from './helpers.jsx'
 
 // The real voice hook opens WebSockets and the microphone. Here it is replaced by a controllable stand-in, so these
 // tests exercise the playground's own behaviour without any network, device or billable provider.
-const voice = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), cancel: vi.fn(), sendText: vi.fn(), newConversation: vi.fn(), setState: null, complete: null, url: null }))
+const voice = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), cancel: vi.fn(), sendText: vi.fn(), newConversation: vi.fn(), setState: null, complete: null, prepare: null, url: null }))
 
 vi.mock('../api/index.js', async (importOriginal) => (await import('./apiMock.js')).createApiModule(await importOriginal()))
 vi.mock('../voice/useVoiceClient.js', async () => {
@@ -18,6 +18,7 @@ vi.mock('../voice/useVoiceClient.js', async () => {
       const [state, setState] = React.useState(initial)
       voice.setState = setState
       voice.complete = options?.onTurnComplete
+      voice.prepare = options?.prepareSession
       voice.url = url
       const speaking = Object.values(state.segments).some((status) => status === 'playing' || status === 'ready')
       return { state, busy: BUSY.includes(state.phase), speaking, start: voice.start, stop: voice.stop, cancel: voice.cancel, sendText: voice.sendText, newConversation: voice.newConversation }
@@ -259,3 +260,56 @@ describe('where the playground appears', () => {
   })
 })
 
+
+
+describe('agent knowledge in a voice test', () => {
+  const sessionResponse = (body) => vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => body })))
+
+  it('binds the conversation to the saved agent and warns when its knowledge will not be used', async () => {
+    const user = userEvent.setup()
+    await openSession(user)
+    sessionResponse({ session_id: 's1', knowledge_enabled: false, knowledge_problem: 'VoiceAgent has no BACKEND_BASE_URL (set it in VoiceAgent/.env and restart VoiceAgent)' })
+    let id
+    await act(async () => {
+      id = await voice.prepare('english')
+    })
+    expect(id).toBe('s1')
+    const body = JSON.parse(vi.mocked(fetch).mock.calls[0][1].body)
+    expect(body).toMatchObject({ agent_id: 'a1', system_prompt: 'You are a friendly receptionist.' })
+    const alert = await screen.findByText('This agent’s knowledge is not being used')
+    expect(alert.closest('.alert').textContent).toContain('VoiceAgent has no BACKEND_BASE_URL')
+    vi.unstubAllGlobals()
+  })
+
+  it('shows no warning when knowledge is active, and reports how many passages each answer used', async () => {
+    const user = userEvent.setup()
+    await openSession(user)
+    sessionResponse({ session_id: 's1', knowledge_enabled: true, knowledge_problem: null })
+    await act(async () => {
+      await voice.prepare('english')
+    })
+    expect(screen.queryByText('This agent’s knowledge is not being used')).toBeNull()
+    await setVoice({ phase: 'done', knowledge: { enabled: true, ok: true, searched_sources: 1, passages: 4 } })
+    expect(await screen.findByText('Answered using 4 passages from the agent’s knowledge.')).toBeTruthy()
+    await setVoice({ knowledge: { enabled: true, ok: true, searched_sources: 1, passages: 2, sources: [{ name: 'resume.pdf', sections: ['Coding profiles'] }] } })
+    const cited = await screen.findByLabelText('Sources used for this answer')
+    expect(cited.textContent).toContain('resume.pdf · Coding profiles')
+    await setVoice({ knowledge: { enabled: true, ok: true, searched_sources: 2, passages: 0, sources: [] } })
+    expect(screen.queryByLabelText('Sources used for this answer')).toBeNull() // no passages, so nothing is cited
+    await setVoice({ knowledge: { enabled: true, ok: true, searched_sources: 0, attached_sources: 2, passages: 0 } })
+    expect(await screen.findByText(/sources attached, but none are ready/)).toBeTruthy()
+    await setVoice({ knowledge: { enabled: true, ok: true, searched_sources: 2, passages: 0 } })
+    expect(await screen.findByText('The agent’s knowledge was searched but nothing relevant was found.')).toBeTruthy()
+    await setVoice({ tools: { enabled: true, ok: true, available: 1, calls: [{ name: 'calculator', status: 'success' }] } })
+    expect((await screen.findByLabelText('Tools used for this answer')).textContent).toBe('Tools used: calculator (ran).')
+    await setVoice({ tools: { enabled: true, ok: true, available: 1, calls: [{ name: 'create_ticket', status: 'confirmation_required' }] } })
+    expect((await screen.findByLabelText('Tools used for this answer')).textContent).toContain('waiting for your confirmation')
+    await setVoice({ tools: { enabled: true, ok: false, available: 0, calls: [] } })
+    expect((await screen.findByLabelText('Tools used for this answer')).textContent).toContain('could not be used')
+    await setVoice({ tools: { enabled: true, ok: true, available: 1, calls: [] } }) // tools exist but none was needed: nothing is claimed
+    expect(screen.queryByLabelText('Tools used for this answer')).toBeNull()
+    await setVoice({ knowledge: { enabled: false, reason: 'no_token', searched_sources: 0, passages: 0 } })
+    expect(await screen.findByText('Knowledge was not used for this answer.')).toBeTruthy()
+    vi.unstubAllGlobals()
+  })
+})

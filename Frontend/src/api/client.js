@@ -104,7 +104,7 @@ function buildQuery(query) {
 export function createClient({ baseUrl, getToken = () => null, onUnauthorized = () => {}, fetchImpl } = {}) {
   const root = String(baseUrl || DEFAULT_API_BASE_URL).replace(/\/+$/, '')
 
-  async function request(path, { method = 'GET', body, query, auth = true, signal } = {}) {
+  async function request(path, { method = 'GET', body, query, auth = true, signal, responseType } = {}) {
     const headers = { Accept: 'application/json' }
     if (auth) {
       const token = getToken()
@@ -115,7 +115,9 @@ export function createClient({ baseUrl, getToken = () => null, onUnauthorized = 
       headers.Authorization = `Bearer ${token}`
     }
     const init = { method, headers, signal }
-    if (body !== undefined) {
+    if (body instanceof FormData) {
+      init.body = body // multipart upload: the browser sets the Content-Type (with its boundary) itself
+    } else if (body !== undefined) {
       headers['Content-Type'] = 'application/json'
       init.body = JSON.stringify(body)
     }
@@ -133,18 +135,24 @@ export function createClient({ baseUrl, getToken = () => null, onUnauthorized = 
       })
     }
 
+    if (!response.ok) {
+      let text = ''
+      try {
+        text = await response.text()
+      } catch (error) {
+        if (isAbortError(error)) throw error
+      }
+      const error = parseErrorResponse(response.status, text)
+      if (response.status === 401 && auth) onUnauthorized()
+      throw error
+    }
+    if (responseType === 'blob') return response.blob() // binary success (e.g. a voice preview clip)
     let text = ''
     try {
       text = await response.text()
     } catch (error) {
       if (isAbortError(error)) throw error
       // A body that cannot be read is treated like an empty one; the status decides the outcome.
-    }
-
-    if (!response.ok) {
-      const error = parseErrorResponse(response.status, text)
-      if (response.status === 401 && auth) onUnauthorized()
-      throw error
     }
     if (!text) return null // 204 and other empty successes
     try {
@@ -162,6 +170,7 @@ export function createClient({ baseUrl, getToken = () => null, onUnauthorized = 
     request,
     get: (path, options) => request(path, { ...options, method: 'GET' }),
     post: (path, body, options) => request(path, { ...options, method: 'POST', body }),
+    put: (path, body, options) => request(path, { ...options, method: 'PUT', body }),
     patch: (path, body, options) => request(path, { ...options, method: 'PATCH', body }),
     delete: (path, options) => request(path, { ...options, method: 'DELETE' }),
   }

@@ -24,7 +24,7 @@ from app.errors import (
     LLMTimeoutError,
     LLMUnavailableError,
 )
-from app.llm.base import ChatMessage
+from app.llm.base import ChatMessage, ToolCall, ToolDecision, ToolDef, ToolTurn
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,26 @@ _END = object()  # marks the normal end of a stream in the producer -> consumer 
 _MAX_BUFFERED_CHUNKS = 2048  # far above one reply (bounded by max_output_tokens); stops a stuck consumer growing memory
 
 
+def _gemini_schema(schema: dict) -> dict:
+    """Our JSON schema in the subset Gemini accepts: string enums only (others are described in words instead)."""
+    properties = {}
+    for name, prop in (schema.get("properties") or {}).items():
+        entry = {"type": prop.get("type", "string"), "description": prop.get("description", "")}
+        enum = prop.get("enum")
+        if enum and entry["type"] == "string":
+            entry["enum"] = [str(v) for v in enum]
+        elif enum:
+            entry["description"] = (entry["description"] + f" Allowed values: {', '.join(map(str, enum))}.").strip()
+        properties[name] = entry
+    result: dict = {"type": "object", "properties": properties}
+    if schema.get("required"):
+        result["required"] = list(schema["required"])
+    return result
+
+
 class GeminiProvider:
+    name = "gemini"
+
     _TIMEOUT_MARGIN_SECONDS = 2.0  # asyncio safety net = SDK timeout + this margin
 
     def __init__(
@@ -50,6 +69,9 @@ class GeminiProvider:
         self._timeout_seconds = timeout_seconds
         self._temperature = temperature
         self._max_output_tokens = max_output_tokens
+        # Some models (the *-lite family) reject thinking_budget=0 with HTTP 400. The first such rejection turns the
+        # setting off for good and the request is retried once without it.
+        self._skip_thinking_config = False
         self._client = client or genai.Client(
             api_key=api_key,
             http_options=types.HttpOptions(timeout=int(timeout_seconds * 1000)),  # SDK timeout is in milliseconds
@@ -64,24 +86,91 @@ class GeminiProvider:
             temperature=self._temperature,
             max_output_tokens=self._max_output_tokens,
             # Voice replies must be fast: skip the model's hidden "thinking" step (it also consumes output tokens).
-            thinking_config=types.ThinkingConfig(thinking_budget=0),
+            **({} if self._skip_thinking_config else {"thinking_config": types.ThinkingConfig(thinking_budget=0)}),
         )
         return contents, config
 
+    def _drop_thinking_config(self, exc: Exception) -> bool:
+        """True (once) when `exc` is a model refusing our thinking setting, so the caller should retry without it."""
+        if self._skip_thinking_config or not (isinstance(exc, genai_errors.APIError) and getattr(exc, "code", None) == 400):
+            return False
+        self._skip_thinking_config = True
+        logger.info("Gemini model %s rejected the thinking setting; retrying without it", self.model)
+        return True
+
     async def generate(self, *, system_instruction: str, messages: Sequence[ChatMessage]) -> str:
-        contents, config = self._build_request(system_instruction, messages)
-        try:
-            # Belt and braces: the SDK has its own HTTP timeout, this also bounds anything else it awaits.
-            async with asyncio.timeout(self._timeout_seconds + self._TIMEOUT_MARGIN_SECONDS):
-                response = await self._client.aio.models.generate_content(
-                    model=self.model, contents=contents, config=config
-                )
-        except asyncio.CancelledError:
-            raise  # a cancelled request must stop, not be turned into an error response
-        except Exception as exc:
-            raise self._translate(exc) from None  # `from None`: never chain the raw provider error
+        response = None
+        for attempt in (1, 2):
+            contents, config = self._build_request(system_instruction, messages)
+            try:
+                # Belt and braces: the SDK has its own HTTP timeout, this also bounds anything else it awaits.
+                async with asyncio.timeout(self._timeout_seconds + self._TIMEOUT_MARGIN_SECONDS):
+                    response = await self._client.aio.models.generate_content(
+                        model=self.model, contents=contents, config=config
+                    )
+                break
+            except asyncio.CancelledError:
+                raise  # a cancelled request must stop, not be turned into an error response
+            except Exception as exc:
+                if attempt == 1 and self._drop_thinking_config(exc):
+                    continue
+                raise self._translate(exc) from None  # `from None`: never chain the raw provider error
 
         return self._extract_text(response)
+
+    supports_tools = True
+
+    async def select_tools(
+        self, *, system_instruction: str, messages: Sequence[ChatMessage], tools: Sequence[ToolDef], tool_turns: Sequence[ToolTurn] = ()
+    ) -> ToolDecision:
+        """Offer the tools to Gemini (native function calling) and return which calls it wants, if any.
+
+        Nothing is executed here and no function is registered with the SDK, so it cannot run anything by itself:
+        the caller validates and executes every requested call through the Backend. `tool_turns` carries earlier rounds
+        (the calls and the Backend's answers) so Gemini can chain a second call after seeing the first result.
+        """
+        declarations = [
+            types.FunctionDeclaration(name=t.name, description=t.description[:1000], parameters=_gemini_schema(t.parameters)) for t in tools
+        ]
+        response = None
+        for attempt in (1, 2):
+            contents, config = self._build_request(system_instruction, messages)
+            for turn in tool_turns:
+                # Replay Gemini's own message untouched (it carries the thought signatures); rebuild only if we have none.
+                contents.append(
+                    turn.raw if isinstance(turn.raw, types.Content)
+                    else types.Content(role="model", parts=[types.Part(function_call=types.FunctionCall(name=c.name, args=c.args)) for c in turn.calls])
+                )
+                contents.append(types.Content(role="user", parts=[
+                    types.Part.from_function_response(name=c.name, response={k: v for k, v in result.items() if v not in (None, "")})
+                    for c, result in zip(turn.calls, turn.results, strict=True)
+                ]))
+            config.tools = [types.Tool(function_declarations=declarations)]
+            config.automatic_function_calling = types.AutomaticFunctionCallingConfig(disable=True)
+            try:
+                async with asyncio.timeout(self._timeout_seconds + self._TIMEOUT_MARGIN_SECONDS):
+                    response = await self._client.aio.models.generate_content(model=self.model, contents=contents, config=config)
+                break
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if attempt == 1 and self._drop_thinking_config(exc):
+                    continue
+                raise self._translate(exc) from None
+        calls: list[ToolCall] = []
+        raw = None
+        for candidate in (getattr(response, "candidates", None) or [])[:1]:
+            raw = getattr(candidate, "content", None)
+            for part in getattr(getattr(candidate, "content", None), "parts", None) or []:
+                call = getattr(part, "function_call", None)
+                if call is not None and getattr(call, "name", None):
+                    calls.append(ToolCall(str(call.name), dict(getattr(call, "args", None) or {})))
+        text = ""
+        try:
+            text = response.text or ""
+        except Exception:  # a response made only of function calls has no text
+            pass
+        return ToolDecision(calls, text, raw if calls else None)
 
     async def stream(self, *, system_instruction: str, messages: Sequence[ChatMessage]) -> AsyncIterator[str]:
         """Yield text chunks as Gemini produces them (SDK: `await aio.models.generate_content_stream(...)`).
@@ -93,9 +182,10 @@ class GeminiProvider:
         inside the network read, so cancelling it (which we do whenever this generator ends, is closed, or is
         cancelled) always closes the connection and Gemini is no longer read for a client that has gone.
         """
-        contents, config = self._build_request(system_instruction, messages)
         queue: asyncio.Queue = asyncio.Queue()
-        producer = asyncio.create_task(self._produce(contents, config, queue), name="gemini-stream-producer")
+        producer = asyncio.create_task(
+            self._produce(lambda: self._build_request(system_instruction, messages), queue), name="gemini-stream-producer"
+        )
         try:
             while True:
                 item = await queue.get()
@@ -108,25 +198,37 @@ class GeminiProvider:
             producer.cancel()
             await asyncio.gather(producer, return_exceptions=True)  # returns once the SDK stream is torn down
 
-    async def _produce(self, contents: Any, config: Any, queue: asyncio.Queue) -> None:
+    async def _produce(self, build_request: Any, queue: asyncio.Queue) -> None:
         """Read the SDK stream and hand text chunks to the consumer. Never awaits anything but the network."""
         sdk_stream = None
         produced = False
         last_chunk = None
         try:
-            sdk_stream = await self._client.aio.models.generate_content_stream(
-                model=self.model, contents=contents, config=config
-            )
-            async for chunk in sdk_stream:
-                last_chunk = chunk
-                text = getattr(chunk, "text", None)
-                if isinstance(text, str) and text:
-                    if text.strip():
-                        produced = True  # a reply of only whitespace is as empty as no reply (same rule as generate())
-                    if queue.qsize() >= _MAX_BUFFERED_CHUNKS:  # the consumer is not draining: refuse unbounded growth
-                        logger.warning("Gemini stream abandoned: consumer is not keeping up")
-                        raise LLMProviderError()
-                    queue.put_nowait(text)  # synchronous: the producer is never paused between chunks
+            for attempt in (1, 2):
+                contents, config = build_request()
+                try:
+                    sdk_stream = await self._client.aio.models.generate_content_stream(
+                        model=self.model, contents=contents, config=config
+                    )
+                    async for chunk in sdk_stream:
+                        last_chunk = chunk
+                        text = getattr(chunk, "text", None)
+                        if isinstance(text, str) and text:
+                            if text.strip():
+                                produced = True  # a reply of only whitespace is as empty as no reply (same rule as generate())
+                            if queue.qsize() >= _MAX_BUFFERED_CHUNKS:  # the consumer is not draining: refuse unbounded growth
+                                logger.warning("Gemini stream abandoned: consumer is not keeping up")
+                                raise LLMProviderError()
+                            queue.put_nowait(text)  # synchronous: the producer is never paused between chunks
+                    break
+                except Exception as exc:
+                    # The request is sent when the first chunk is read, so a model refusing our thinking setting shows
+                    # up here. Retrying is only safe while nothing has reached the consumer yet.
+                    if attempt == 1 and last_chunk is None and self._drop_thinking_config(exc):
+                        await self._close_sdk_stream(sdk_stream)
+                        sdk_stream = None
+                        continue
+                    raise
             if not produced:
                 self._log_empty_reason(last_chunk)
                 raise LLMBadResponseError()

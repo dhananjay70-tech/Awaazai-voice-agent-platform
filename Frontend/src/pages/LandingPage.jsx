@@ -42,8 +42,8 @@ const FEATURES = [
   {
     icon: FileText,
     title: 'Knowledge and business context',
-    status: 'Planned',
-    text: 'Upload documents and website content so answers reflect your business. Knowledge ingestion is not connected yet.',
+    status: 'Available',
+    text: 'Upload PDF, TXT or CSV files and add public web pages. Agents retrieve the relevant passages during a conversation and answer from them.',
   },
   {
     icon: Mic,
@@ -177,17 +177,17 @@ export default function LandingPage() {
         <div className="container dev-grid">
           <div>
             <SectionHeading eyebrow="Knowledge and integrations" title="Give agents your business context" id="know-title">
-              Documents, website content and connections to calendars and CRMs are on the roadmap. None of them is available today.
+              Documents and website content are available today. Connections to calendars and CRMs are on the roadmap.
             </SectionHeading>
             <ul className="check-list">
-              <li><Check size={16} aria-hidden="true" /><span><strong>Planned:</strong> upload documents and add websites as knowledge sources.</span></li>
+              <li><Check size={16} aria-hidden="true" /><span><strong>Available:</strong> upload documents and add websites as knowledge sources.</span></li>
               <li><Check size={16} aria-hidden="true" /><span><strong>Planned:</strong> connect calendars, CRMs, helpdesks and webhooks.</span></li>
               <li><Check size={16} aria-hidden="true" /><span><strong>Planned:</strong> phone numbers so customers can call an agent.</span></li>
             </ul>
           </div>
           <div className="card page-stack" style={{ gap: 'var(--space-3)' }}>
-            <h3>Prompt-based context today</h3>
-            <p className="muted">Until knowledge sources exist, put the facts an agent needs (opening hours, policies, prices) directly in its system prompt.</p>
+            <h3>Grounded answers</h3>
+            <p className="muted">Attach sources to an agent and it answers from them. Short, always-true facts (its role, tone, hand-over rules) still belong in the system prompt.</p>
           </div>
         </div>
       </section>

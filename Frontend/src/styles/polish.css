@@ -1,0 +1,347 @@
+/* Visual polish layer: premium dark AI-SaaS look. Loaded last; only refines, never changes layout structure. */
+
+/* ---------- Page canvas ---------- */
+.app-shell {
+  background:
+    radial-gradient(900px 420px at 88% -8%, rgb(20 184 166 / 9%), transparent 62%),
+    radial-gradient(700px 400px at 8% 105%, rgb(99 102 241 / 7%), transparent 60%),
+    var(--color-bg);
+  background-attachment: fixed;
+}
+
+/* ---------- Sidebar ---------- */
+.sidebar {
+  background: linear-gradient(180deg, #0f1420 0%, var(--color-bg-raised) 100%);
+  border-right-color: var(--color-border);
+  box-shadow: 1px 0 0 rgb(255 255 255 / 2%);
+}
+
+.nav-item {
+  position: relative;
+  border-radius: var(--radius-md);
+  transition:
+    background var(--transition),
+    color var(--transition),
+    transform var(--transition-fast);
+}
+
+.nav-item:hover {
+  background: var(--color-hover-wash);
+}
+
+.nav-item svg {
+  transition: transform var(--transition), color var(--transition);
+}
+
+.nav-item:hover svg {
+  transform: scale(1.08);
+}
+
+.nav-item.active {
+  color: var(--color-accent-hover);
+  background: linear-gradient(90deg, rgb(20 184 166 / 18%), rgb(20 184 166 / 4%));
+  box-shadow: inset 0 0 0 1px rgb(45 212 191 / 14%);
+}
+
+.nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  background: var(--gradient-brand);
+  border-radius: 0 3px 3px 0;
+}
+
+.sidebar-bottom {
+  border-top-color: var(--color-border);
+}
+
+.workspace {
+  border-radius: var(--radius-md);
+  transition: background var(--transition);
+}
+
+.avatar {
+  background: var(--gradient-brand);
+  color: #04141a;
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 6%);
+}
+
+.logo-mark {
+  color: #fff;
+  background: linear-gradient(135deg, #a78bfa 0%, #8b5cf6 50%, #6d28d9 100%);
+  box-shadow: 0 6px 18px rgb(139 92 246 / 40%), inset 0 1px 0 rgb(255 255 255 / 25%);
+  transition: box-shadow var(--transition), transform var(--transition);
+}
+
+.logo:hover .logo-mark {
+  box-shadow: 0 8px 24px rgb(139 92 246 / 55%), inset 0 1px 0 rgb(255 255 255 / 30%);
+  transform: translateY(-1px);
+}
+
+.logo-mark svg {
+  display: block;
+  flex: none;
+}
+
+.logo-ai {
+  background: linear-gradient(90deg, #c4b5fd, #8b5cf6);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* ---------- Top navigation ---------- */
+.app-header {
+  background: rgb(10 13 20 / 72%);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  border-bottom-color: rgb(51 62 87 / 55%);
+}
+
+.app-title {
+  font-size: var(--text-lg);
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+.crumb a {
+  transition: color var(--transition-fast);
+}
+
+.crumb a:hover {
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.icon-btn {
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.icon-btn:hover {
+  border-color: var(--color-border);
+}
+
+.user-menu-button {
+  border-color: var(--color-border);
+  background: rgb(255 255 255 / 2%);
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.user-menu-button:hover {
+  border-color: var(--color-border-strong);
+}
+
+.menu {
+  background: var(--color-surface-2);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-lg), 0 0 0 1px rgb(255 255 255 / 3%) inset;
+}
+
+.menu-item {
+  transition: background var(--transition-fast);
+}
+
+/* ---------- Page layout ---------- */
+.app-content {
+  padding: var(--space-6) var(--space-5);
+}
+
+.page-intro h2 {
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+/* ---------- Cards ---------- */
+.card {
+  background: var(--gradient-card);
+  border-color: var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.card-hover {
+  transition:
+    transform var(--transition),
+    border-color var(--transition),
+    box-shadow var(--transition);
+}
+
+.card-hover:hover {
+  transform: translateY(-2px);
+  border-color: rgb(45 212 191 / 35%);
+  box-shadow: var(--shadow-md), 0 0 0 1px rgb(45 212 191 / 8%);
+}
+
+.stat-value {
+  letter-spacing: -0.02em;
+  background: linear-gradient(180deg, #fff, #b9c4d9);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.stat-label {
+  font-weight: 550;
+}
+
+/* ---------- Buttons ---------- */
+.btn {
+  border-radius: var(--radius-md);
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    transform var(--transition-fast),
+    box-shadow var(--transition);
+}
+
+.btn:hover {
+  border-color: #46536f;
+}
+
+.btn-primary {
+  background: var(--gradient-brand);
+  color: #031b18;
+  box-shadow: 0 6px 20px rgb(20 184 166 / 25%), inset 0 1px 0 rgb(255 255 255 / 25%);
+}
+
+.btn-primary:hover {
+  background: var(--gradient-brand);
+  filter: brightness(1.08);
+  box-shadow: 0 8px 26px rgb(20 184 166 / 36%), inset 0 1px 0 rgb(255 255 255 / 30%);
+  border-color: transparent;
+}
+
+.btn-ghost:hover {
+  background: var(--color-hover-wash);
+}
+
+.btn-danger {
+  background: linear-gradient(180deg, #ef4444, #dc2626);
+}
+
+.mic-button {
+  background: var(--gradient-brand);
+  box-shadow: 0 6px 22px rgb(20 184 166 / 32%);
+}
+
+/* ---------- Inputs ---------- */
+.input,
+.select,
+.textarea {
+  background: rgb(8 11 18 / 70%);
+  border-color: var(--color-border-strong);
+  border-radius: var(--radius-md);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.input:hover,
+.select:hover,
+.textarea:hover {
+  border-color: #46536f;
+}
+
+.input:focus-visible,
+.select:focus-visible,
+.textarea:focus-visible {
+  background: rgb(8 11 18 / 95%);
+  border-color: var(--color-focus);
+}
+
+.field-label {
+  font-weight: 600;
+  letter-spacing: 0.005em;
+}
+
+/* ---------- Tabs, badges, dialogs, toasts ---------- */
+.tab {
+  transition: color var(--transition), border-color var(--transition), background var(--transition-fast);
+}
+
+.tab:hover {
+  background: var(--color-hover-wash);
+}
+
+.badge {
+  letter-spacing: 0.01em;
+}
+
+.dialog {
+  border-radius: var(--radius-xl);
+  background: linear-gradient(180deg, #1b2336, var(--color-surface-2));
+  box-shadow: var(--shadow-lg), 0 0 0 1px rgb(255 255 255 / 3%) inset;
+}
+
+.dialog::backdrop {
+  backdrop-filter: blur(4px);
+}
+
+.toast {
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+
+.bubble-user {
+  background: var(--color-surface-3);
+}
+
+/* ---------- Scrollbars ---------- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
+/* ---------- Responsive and touch ---------- */
+@media (max-width: 900px) {
+  .app-content {
+    padding: var(--space-5) var(--space-4);
+  }
+
+  .sidebar {
+    background: var(--color-bg-raised);
+  }
+
+  .sidebar-backdrop {
+    backdrop-filter: blur(3px);
+  }
+}
+
+@media (max-width: 560px) {
+  .page-intro {
+    align-items: stretch;
+  }
+
+  .page-intro h2 {
+    font-size: var(--text-xl);
+  }
+
+  .dialog {
+    border-radius: var(--radius-lg);
+  }
+
+  .toolbar .select {
+    flex: 1 1 140px;
+  }
+}
+
+/* Hover-only lift is skipped on touch devices; motion is skipped for reduced-motion users. */
+@media (hover: none) {
+  .card-hover:hover,
+  .btn:hover {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-hover:hover,
+  .btn:hover,
+  .nav-item:hover svg {
+    transform: none;
+  }
+}

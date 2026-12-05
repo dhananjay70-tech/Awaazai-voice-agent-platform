@@ -10,3 +10,10 @@ psycopg[binary]==3.3.4
 PyJWT==2.13.0
 bcrypt==5.0.0
 httpx==0.28.1
+# Knowledge base (RAG)
+google-genai==2.31.0        # Gemini embeddings (same SDK/version as VoiceAgent)
+pgvector==0.5.1             # vector column type and SQL operators for PostgreSQL
+pypdf==6.21.2               # PDF text extraction
+python-multipart==0.0.32    # file uploads (multipart/form-data)
+cryptography==50.0.2         # encrypts stored tool secrets and integration credentials (Fernet)
+tzdata==2026.5               # time zone data for the date/time tool (Windows has none)

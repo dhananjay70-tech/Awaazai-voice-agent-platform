@@ -14,6 +14,7 @@ and are NOT shared between worker processes. Run a single worker until a shared 
 """
 
 import asyncio
+import logging
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
@@ -34,6 +35,17 @@ class Session:
         self.language: str | None = None
         self.voice: str | None = None
         self.agent_id: str | None = None
+        # The signed-in user's bearer token, used ONLY to ask the Backend for this agent's knowledge. Never logged.
+        self.knowledge_token: str | None = None
+        # Counts from the most recent lookup, reported to the client so it can show whether knowledge was used.
+        self.last_knowledge: dict | None = None
+        # The consequential tool call the agent asked the user to confirm last turn: {"key"}. Only the USER's next
+        # message can confirm it (see tools.is_affirmative); the model can never confirm on its own.
+        self.pending_tool: dict | None = None
+        self.test_mode = False  # an automated agent test: never recorded, never triggers workflows
+        self.call_started = False  # "call started" was reported for this session (once)
+        self.call_ended = False  # "call ended" was reported for this session (once)
+        self.last_tools: dict | None = None  # what the tool phase did in the most recent turn (names + statuses)
 
     def messages(self) -> list[ChatMessage]:
         return list(self._history)  # a copy: callers cannot mutate stored history
@@ -68,6 +80,9 @@ class SessionStore:
         self._max_chars = max_history_chars
         self._clock = clock
         self._sessions: OrderedDict[str, Session] = OrderedDict()  # least recently used first
+        # Called (session_id, session) when a conversation ends for any reason other than a normal request: expiry after
+        # sitting idle, eviction, or an explicit end. It must only SCHEDULE work (it runs inside store operations).
+        self.on_end: Callable[[str, Session], None] | None = None
 
     def __len__(self) -> int:
         return len(self._sessions)
@@ -78,6 +93,25 @@ class SessionStore:
         self._purge_expired(now)
         return self._sessions.get(session_id)
 
+    def end_session(self, session_id: str) -> Session | None:
+        """End a conversation on request. Returns the removed session (None if there was none) after notifying on_end."""
+        session = self._sessions.pop(session_id, None)
+        if session is not None:
+            self._notify_end(session_id, session)
+        return session
+
+    def sweep(self) -> None:
+        """Expire idle sessions now (a periodic task calls this, so idle calls end even when no one is talking)."""
+        self._purge_expired(self._clock())
+
+    def _notify_end(self, session_id: str, session: Session) -> None:
+        if self.on_end is None:
+            return
+        try:
+            self.on_end(session_id, session)
+        except Exception:  # a failing hook can never break session handling
+            logging.getLogger(__name__).warning("session end hook failed", exc_info=False)
+
     def bind_session(
         self,
         session_id: str,
@@ -86,6 +120,7 @@ class SessionStore:
         language: str | None = None,
         voice: str | None = None,
         agent_id: str | None = None,
+        knowledge_token: str | None = None,
     ) -> Session:
         """Bind or pre-configure an agent session with custom instructions and voice settings."""
         session = self._get_or_create(session_id)
@@ -97,6 +132,8 @@ class SessionStore:
             session.voice = voice
         if agent_id is not None:
             session.agent_id = agent_id
+        if knowledge_token is not None:
+            session.knowledge_token = knowledge_token
         return session
 
     @asynccontextmanager
@@ -141,10 +178,12 @@ class SessionStore:
                 break  # everything after this was used even more recently
             if not session.lock.locked():
                 del self._sessions[sid]
+                self._notify_end(sid, session)
 
     def _evict_least_recently_used(self) -> None:
         for sid, session in self._sessions.items():
             if not session.lock.locked():  # never evict a conversation that is mid-request
                 del self._sessions[sid]
+                self._notify_end(sid, session)
                 return
         raise SessionLimitError()

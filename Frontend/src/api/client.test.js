@@ -111,6 +111,24 @@ test('a successful response that is not JSON is reported, not returned', async (
   await assert.rejects(client.get('/agents'), (error) => error.code === 'invalid_response')
 })
 
+test('a FormData body is sent as is, without a JSON content type (the browser adds the multipart boundary)', async () => {
+  const { client, calls } = setup({ status: 202, body: { id: 's1' } })
+  const form = new FormData()
+  form.append('file', new Blob(['hello']), 'faq.txt')
+  await client.post('/knowledge/sources/upload', form)
+  assert.equal(calls[0].init.body, form)
+  assert.equal(calls[0].init.headers['Content-Type'], undefined)
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer tok-123')
+})
+
+test('put sends the PUT method and no body when none is given', async () => {
+  const { client, calls } = setup({ body: { id: 's1' } })
+  await client.put('/agents/a/knowledge/s')
+  assert.equal(calls[0].init.method, 'PUT')
+  assert.equal(calls[0].init.body, undefined)
+  assert.equal(calls[0].init.headers['Content-Type'], undefined)
+})
+
 test('fieldErrorsFrom ignores errors without field details', () => {
   assert.deepEqual(fieldErrorsFrom(new Error('x')), {})
   assert.deepEqual(fieldErrorsFrom(new ApiError({ status: 422, code: 'c', message: 'm', details: { foo: 1 } })), {})

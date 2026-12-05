@@ -26,11 +26,19 @@ PostgreSQL (schema: awaazai)
 
 - **Auth:** register / login with bcrypt-hashed passwords and JWT bearer tokens
 - **Agent management:** create, list, update and delete your own agents (other users' agents return `404`)
+<<<<<<< HEAD
+=======
+- **Knowledge base (RAG):** upload PDF / TXT / CSV files or add public web pages, attach them to agents, and agents answer from them (Gemini embeddings + pgvector in your existing PostgreSQL)
+>>>>>>> 42188eb (Update project)
 - **Streaming chat:** Gemini replies streamed over Server-Sent Events (`POST /chat/stream`)
 - **Live transcription:** Deepgram speech-to-text over WebSocket (`WS /stt/stream`)
 - **Streaming speech:** text-to-speech via Deepgram Aura or Sarvam Bulbul, switchable with `TTS_PROVIDER`
 - **Full voice turn:** text or raw PCM16 audio in, spoken reply out, over one socket (`WS /voice/stream`)
 - **Multilingual:** English, Hindi and Hinglish, switchable per turn
+<<<<<<< HEAD
+=======
+- **Automatic LLM fallback:** Gemini → Groq → OpenRouter → Cloudflare Workers AI, switching on quota, outage or credential problems without losing history, language, agent prompt or knowledge context, and never duplicating streamed text ([details](VoiceAgent/README.md#automatic-llm-provider-fallback))
+>>>>>>> 42188eb (Update project)
 - **Hardening:** rate limiting on auth endpoints, security headers, request IDs, consistent error format, concurrency limits and timeouts
 
 ## Project status
@@ -40,6 +48,10 @@ PostgreSQL (schema: awaazai)
 | Backend (auth, agents, health, migrations, tests) | Working |
 | VoiceAgent phases 1–3 (chat, streaming chat, STT, TTS) | Done |
 | VoiceAgent phase 4 (`WS /voice/stream` pipeline) | Step 1 done; barge-in and multi-turn sockets not started |
+<<<<<<< HEAD
+=======
+| Knowledge base (upload, websites, search, per-agent grounding) | Working end to end; see [Backend README](Backend/README.md#knowledge-base-rag) |
+>>>>>>> 42188eb (Update project)
 | Backend ↔ Frontend ↔ VoiceAgent integration, service-to-service auth | Not complete |
 
 See [`VoiceAgent/README.md`](VoiceAgent/README.md) for the detailed phase table.
@@ -64,7 +76,11 @@ python -m venv .venv
 python -m pip install -r requirements-dev.txt
 
 Copy-Item .env.example .env
+<<<<<<< HEAD
 # set JWT_SECRET (generate with the command below) and your database settings
+=======
+# set JWT_SECRET (generate with the command below), your database settings, and GEMINI_API_KEY (knowledge base embeddings)
+>>>>>>> 42188eb (Update project)
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 alembic upgrade head
@@ -83,6 +99,10 @@ python -m pip install -r requirements-dev.txt
 
 Copy-Item .env.example .env
 # add GEMINI_API_KEY (and DEEPGRAM_API_KEY / SARVAM_API_KEY for speech)
+<<<<<<< HEAD
+=======
+# set BACKEND_BASE_URL=http://localhost:8000 so agents can use their knowledge base
+>>>>>>> 42188eb (Update project)
 
 uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload
 ```
@@ -126,7 +146,13 @@ Backend (`/api/v1`):
 | GET, PATCH, DELETE | `/agents/{id}` | ✔ | Read / update / delete an agent |
 | GET | `/voice-agent/status` | ✔ | Is VoiceAgent reachable? |
 
+<<<<<<< HEAD
 VoiceAgent: `GET /health`, `POST /chat`, `POST /chat/stream`, `WS /stt/stream`, `POST /tts/stream`, `WS /voice/stream`.
+=======
+Knowledge base (Backend, signed in): `POST /knowledge/sources/upload`, `POST /knowledge/sources/website`, `GET /knowledge/sources`, `POST /knowledge/search`, `PUT /agents/{id}/knowledge/{source_id}`, and more.
+
+VoiceAgent: `GET /health`, `POST /chat`, `POST /chat/stream`, `WS /stt/stream`, `POST /tts/stream`, `POST /voice/session`, `WS /voice/stream`.
+>>>>>>> 42188eb (Update project)
 
 Full details, request examples and configuration tables are in [`Backend/README.md`](Backend/README.md) and [`VoiceAgent/README.md`](VoiceAgent/README.md).
 

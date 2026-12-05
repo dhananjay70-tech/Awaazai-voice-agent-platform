@@ -15,6 +15,12 @@ export function useVoiceServiceStatus() {
   return useResource(fetcher)
 }
 
+/** Reads GET /voice-agent/llm-status: which AI providers exist and which are cooling down. */
+export function useLlmProviderStatus() {
+  const fetcher = useCallback((signal) => api.voiceAgent.llmStatus({ signal }), [])
+  return useResource(fetcher)
+}
+
 export function describeVoiceStatus({ data, error, loading }) {
   if (loading) return { text: 'Checking…', tone: '', detail: null, ok: false }
   if (error) return { text: 'Status unknown', tone: 'badge-warning', detail: error.message, ok: false }

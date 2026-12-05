@@ -19,6 +19,9 @@ SPEAKER_PATTERN = re.compile(r"[a-z][a-z0-9_]{1,63}")  # Sarvam speaker ids, e.g
 LANGUAGE_CODE_PATTERN = re.compile(r"[a-z]{2,3}-[A-Z]{2}")  # BCP-47 as Sarvam writes it, e.g. hi-IN
 
 
+LLM_PROVIDER_NAMES = ("gemini", "groq", "openrouter", "cloudflare")
+
+
 def _split_csv(value: str) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
@@ -36,10 +39,30 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
     # --- LLM provider (Phase 2) ---
-    llm_provider: Literal["gemini"] = "gemini"
+    # Which provider answers first. Used only when LLM_PROVIDER_PRIORITY is not set (then it is moved to the front of
+    # the default order gemini, groq, openrouter, cloudflare).
+    llm_provider: Literal["gemini", "groq", "openrouter", "cloudflare"] = "gemini"
+    # Full fallback order, comma-separated, e.g. "gemini,groq,openrouter,cloudflare". A provider without credentials
+    # is skipped (and reported at startup). Empty = derive from LLM_PROVIDER.
+    llm_provider_priority: str = ""
     # No default and never logged. The service starts without it; /chat then answers with a clear 503.
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-2.5-flash"
+    # Independent fallback providers: each has its own key, model and request format (never one key rotated around).
+    groq_api_key: SecretStr | None = None
+    groq_model: str = "llama-3.3-70b-versatile"
+    openrouter_api_key: SecretStr | None = None
+    openrouter_model: str = "openrouter/free"
+    cloudflare_account_id: str | None = None
+    cloudflare_api_token: SecretStr | None = None
+    cloudflare_model: str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    llm_connect_timeout_seconds: float = Field(default=5.0, gt=0, le=60)  # reaching a provider; short, so a dead one is skipped fast
+    # How long a provider is skipped after it failed (so concurrent requests do not all re-try a dead provider).
+    # Repeated failures lengthen it (up to 5x). Authentication problems are configuration errors: skipped much longer.
+    llm_cooldown_rate_limit_seconds: float = Field(default=60.0, ge=0, le=86_400)
+    llm_cooldown_unavailable_seconds: float = Field(default=20.0, ge=0, le=86_400)
+    llm_cooldown_auth_seconds: float = Field(default=600.0, ge=0, le=86_400)
+    llm_fallback_delay_seconds: float = Field(default=0.0, ge=0, le=5)  # optional pause before trying the next provider
     llm_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
     llm_temperature: float = Field(default=0.7, ge=0, le=2)
     llm_max_output_tokens: int = Field(default=512, ge=16, le=8192)
@@ -121,12 +144,52 @@ class Settings(BaseSettings):
     voice_sentence_queue_size: int = Field(default=3, ge=1, le=16)  # finished sentences waiting for TTS; full = Gemini waits
     voice_max_sentence_chars: int = Field(default=300, ge=20, le=2000)  # longest piece sent to TTS in one request
 
+    # --- Knowledge base (RAG) ---
+    # Where the Backend (which owns the knowledge base) lives. Empty = answers are not grounded in knowledge, and
+    # nothing else changes. The user's own token is sent there, so use https:// outside localhost.
+    backend_base_url: str | None = None
+    knowledge_timeout_seconds: float = Field(default=4.0, gt=0, le=30)  # per lookup; on timeout the turn goes on without it
+    knowledge_max_context_chars: int = Field(default=8000, ge=200, le=20_000)  # excerpts handed to Gemini per turn
+
+    # --- Tools (the Backend owns them; VoiceAgent offers an agent's enabled tools to Gemini and forwards its calls) ---
+    tools_enabled: bool = True
+    tools_timeout_seconds: float = Field(default=20.0, gt=0, le=60)  # per tool call (the Backend caps each tool itself)
+    tools_max_calls_per_turn: int = Field(default=3, ge=1, le=10)  # hard stop against tool-call loops
+    tools_max_context_chars: int = Field(default=8000, ge=200, le=20_000)  # all tool results handed to Gemini per turn
+
+    # --- Conversation history (saved by the Backend; VoiceAgent reports through the user's own token) ---
+    history_enabled: bool = True
+    history_queue_size: int = Field(default=200, ge=10, le=5000)  # per conversation; when full the oldest queued write is dropped and counted
+    history_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    history_retries: int = Field(default=2, ge=0, le=5)  # network errors / 5xx only; a 4xx is never retried
+    # After a conversation ends, ask the model for a short summary of the SAVED transcript. Off by default: it costs one model call per call.
+    history_summary_enabled: bool = False
+    history_summary_max_chars: int = Field(default=12_000, ge=500, le=50_000)
+
+    # --- Telephony (Plivo phone calls; the Backend owns numbers, agents and call records) ---
+    # Must equal the Backend's TELEPHONY_INTERNAL_SECRET (32+ characters). Unset = phone calls are refused. Needs BACKEND_BASE_URL above.
+    telephony_internal_secret: SecretStr | None = None
+    telephony_max_concurrent_calls: int = Field(default=10, ge=1, le=500)  # whole service; calls beyond it are turned away
+    telephony_start_timeout_seconds: float = Field(default=10.0, gt=0, le=60)  # Plivo must send its start event this fast
+
     # --- In-memory conversation sessions (lost on restart, not shared between workers) ---
     session_max_sessions: int = Field(default=1000, ge=1, le=100_000)  # LRU-evicted beyond this
     session_ttl_seconds: float = Field(default=1800, gt=0)  # idle sessions expire
     session_max_turns: int = Field(default=20, ge=1, le=200)  # one turn = user message + assistant reply
     session_max_history_chars: int = Field(default=12_000, ge=500, le=500_000)
     session_lock_timeout_seconds: float = Field(default=30.0, gt=0, le=300)  # wait for a busy session
+
+    @field_validator("groq_api_key", "openrouter_api_key", "cloudflare_api_token", "cloudflare_account_id", mode="before")
+    @classmethod
+    def blank_provider_credential_means_missing(cls, value):
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("llm_provider", mode="before")
+    @classmethod
+    def normalise_provider_name(cls, value):
+        return value.strip().lower() if isinstance(value, str) else value
 
     @field_validator("gemini_api_key", mode="before")
     @classmethod
@@ -136,12 +199,48 @@ class Settings(BaseSettings):
             return None
         return value
 
+    @field_validator("telephony_internal_secret", mode="before")
+    @classmethod
+    def validate_telephony_secret(cls, value):
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        if len(str(value).strip()) < 32:
+            raise ValueError("TELEPHONY_INTERNAL_SECRET must be at least 32 characters")
+        return str(value).strip()
+
+    @field_validator("backend_base_url", mode="before")
+    @classmethod
+    def validate_backend_url(cls, value):
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        parsed = urlparse(str(value).strip())
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("BACKEND_BASE_URL must be an http(s) URL without credentials, e.g. http://localhost:8000")
+        if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+            raise ValueError("BACKEND_BASE_URL must use https:// (http:// is only allowed for localhost)")
+        return str(value).strip().rstrip("/")
+
     @field_validator("deepgram_api_key", "sarvam_api_key", mode="before")
     @classmethod
     def blank_deepgram_key_means_missing(cls, value):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @model_validator(mode="after")
+    def _validate_llm_priority(self) -> "Settings":
+        unknown = [name for name in _split_csv(self.llm_provider_priority.lower()) if name not in LLM_PROVIDER_NAMES]
+        if unknown:
+            raise ValueError(f"LLM_PROVIDER_PRIORITY has unknown provider(s) {unknown}; use {list(LLM_PROVIDER_NAMES)}")
+        return self
+
+    @property
+    def llm_priority_list(self) -> list[str]:
+        """Provider names in the order they are tried (before dropping the ones without credentials)."""
+        listed = list(dict.fromkeys(_split_csv(self.llm_provider_priority.lower())))
+        if listed:
+            return listed
+        return [self.llm_provider, *[name for name in LLM_PROVIDER_NAMES if name != self.llm_provider]]
 
     @model_validator(mode="after")
     def _validate_stt(self) -> "Settings":
@@ -198,10 +297,17 @@ class Settings(BaseSettings):
 
     @property
     def tts_allowed_voices(self) -> frozenset[str]:
-        """Voices a client may name in a request, for the configured TTS provider. Nothing else is passed through."""
+        """Voices a client may name in a request, for the configured TTS provider. Nothing else is passed through.
+
+        Includes the provider's documented catalogue (app/tts/catalogue.py) so every voice the catalogue offers can
+        actually be synthesized; provider-rejected IDs still fail honestly at synthesis time.
+        """
+        from app.tts.catalogue import DEEPGRAM_AURA2_EN_VOICES, SARVAM_V4_FLASH_VOICES
+
         if self.tts_provider == "sarvam":
-            return frozenset([*self.sarvam_default_speakers.values(), *self.tts_voice_list])
-        return frozenset([self.deepgram_tts_model, *self.tts_voice_list])
+            documented = {v[0] for v in SARVAM_V4_FLASH_VOICES} if self.sarvam_tts_model == "bulbul:v4-flash" else set()
+            return frozenset([*self.sarvam_default_speakers.values(), *documented, *self.tts_voice_list])
+        return frozenset([self.deepgram_tts_model, *(v[0] for v in DEEPGRAM_AURA2_EN_VOICES), *self.tts_voice_list])
 
     @property
     def stt_origin_list(self) -> list[str]:

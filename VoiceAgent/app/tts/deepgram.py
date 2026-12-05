@@ -51,6 +51,17 @@ class DeepgramTtsProvider:
     async def aclose(self) -> None:
         await self._client.aclose()
 
+    def stream_telephony(self, *, text: str, voice: str, language: str | None = None) -> AsyncIterator[bytes]:
+        """8 kHz mu-law with no container, as Deepgram documents for telephony (encoding=mulaw, sample_rate=8000, container=none)."""
+        return stream_audio(
+            self._client,
+            self._url,
+            provider="Deepgram",
+            params={"model": voice, "encoding": "mulaw", "sample_rate": 8000, "container": "none"},
+            json_body={"text": text},
+            headers={"Authorization": f"Token {self._api_key}", "Accept": "*/*"},
+        )
+
     def stream(self, *, text: str, voice: str, language: str | None = None) -> AsyncIterator[bytes]:
         return stream_audio(
             self._client,

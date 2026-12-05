@@ -21,6 +21,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 
+from app.telephony.g711 import PcmToMulaw
 from app.tts.http import stream_audio
 
 CONTENT_TYPE = "audio/mpeg"
@@ -60,6 +61,36 @@ class SarvamTtsProvider:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+    async def stream_telephony(self, *, text: str, voice: str, language: str | None = None) -> AsyncIterator[bytes]:
+        """8 kHz audio for phone calls: request linear16 at 8000 Hz (both documented) and encode G.711 mu-law here. Sarvam's docs do
+        not say whether that response carries a WAV header, so a leading header is detected and skipped."""
+        converter = PcmToMulaw()
+        upstream = stream_audio(
+            self._client,
+            self._url,
+            provider="Sarvam",
+            params=None,
+            json_body={
+                "text": text,
+                "model": self.model,
+                "language_code": self._language_codes[language or "english"],
+                "speaker": voice,
+                "output_audio_codec": "linear16",
+                "speech_sample_rate": 8000,
+            },
+            headers={"api-subscription-key": self._api_key, "Accept": "audio/*"},
+        )
+        try:
+            async for chunk in upstream:
+                converted = converter.feed(chunk)
+                if converted:
+                    yield converted
+            tail = converter.flush()
+            if tail:
+                yield tail
+        finally:
+            await upstream.aclose()
 
     def stream(self, *, text: str, voice: str, language: str | None = None) -> AsyncIterator[bytes]:
         return stream_audio(

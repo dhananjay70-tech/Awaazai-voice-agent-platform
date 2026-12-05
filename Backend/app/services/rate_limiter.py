@@ -71,6 +71,25 @@ class RateLimiter:
         self.login_email_rule = Rule(
             "login:email", settings.rate_limit_login_email_max, settings.rate_limit_login_email_window_seconds
         )
+        self.knowledge_write_rule = Rule(
+            "knowledge:write", settings.rate_limit_knowledge_write_max, settings.rate_limit_knowledge_write_window_seconds
+        )
+        self.tool_call_rule = Rule(
+            "tools:call", settings.rate_limit_tool_call_max, settings.rate_limit_tool_call_window_seconds
+        )
+        self.workflow_run_rule = Rule(
+            "workflows:run", settings.rate_limit_workflow_run_max, settings.rate_limit_workflow_run_window_seconds
+        )
+        self.agent_test_rule = Rule("agent-tests:run", settings.rate_limit_agent_test_run_max, settings.rate_limit_agent_test_run_window_seconds)
+        self.telephony_connect_rule = Rule("telephony:connect", settings.rate_limit_telephony_connect_max, settings.rate_limit_telephony_connect_window_seconds)
+        self.telephony_provision_rule = Rule("telephony:provision", settings.rate_limit_telephony_provision_max, settings.rate_limit_telephony_provision_window_seconds)
+        self.invite_rule = Rule("workspaces:invite", settings.rate_limit_invite_max, settings.rate_limit_invite_window_seconds)
+        self.invite_accept_rule = Rule(
+            "workspaces:invite-accept", settings.rate_limit_invite_accept_max, settings.rate_limit_invite_accept_window_seconds
+        )
+        self.knowledge_search_rule = Rule(
+            "knowledge:search", settings.rate_limit_knowledge_search_max, settings.rate_limit_knowledge_search_window_seconds
+        )
 
     # --- what the routes call ---
 
@@ -80,6 +99,41 @@ class RateLimiter:
     def check_login(self, client_ip: str, email: str) -> None:
         self.hit(self.login_ip_rule, rate_limit_identity(client_ip))
         self.hit(self.login_email_rule, email.strip().lower())
+
+    def check_knowledge_write(self, user_id: str) -> None:
+        """Uploads, website adds and reprocessing: each one costs embedding calls."""
+        self.hit(self.knowledge_write_rule, user_id)
+
+    def check_workflow_run(self, user_id: str) -> None:
+        """Every workflow execution (manual, event or agent action) starts real work."""
+        self.hit(self.workflow_run_rule, user_id)
+
+    def check_tool_call(self, user_id: str) -> None:
+        """Every tool execution (agent call or manual test) makes an outbound request or does work."""
+        self.hit(self.tool_call_rule, user_id)
+
+    def check_agent_test_run(self, user_id: str) -> None:
+        """Every test run makes real AI model calls."""
+        self.hit(self.agent_test_rule, user_id)
+
+    def check_telephony_connect(self, user_id: str) -> None:
+        """Each credential check is a request to the provider with the user's secret."""
+        self.hit(self.telephony_connect_rule, user_id)
+
+    def check_telephony_provision(self, user_id: str) -> None:
+        """Renting a number costs money."""
+        self.hit(self.telephony_provision_rule, user_id)
+
+    def check_invite(self, user_id: str) -> None:
+        """Creating or resending an invitation sends an email."""
+        self.hit(self.invite_rule, user_id)
+
+    def check_invite_accept(self, user_id: str) -> None:
+        """Looking up or accepting an invitation token (limits guessing)."""
+        self.hit(self.invite_accept_rule, user_id)
+
+    def check_knowledge_search(self, user_id: str) -> None:
+        self.hit(self.knowledge_search_rule, user_id)
 
     # --- internals ---
 

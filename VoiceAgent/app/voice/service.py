@@ -131,26 +131,56 @@ class VoiceStreamService:
         system_prompt: str | None = None,
         language: str | None = None,
         voice: str | None = None,
+        knowledge_token: str | None = None,
+        test_mode: bool = False,
     ) -> dict[str, Any]:
         """Pre-bind or configure a voice session with agent prompt, language, and voice settings."""
         sid = session_id or uuid.uuid4().hex
         lang = language or "english"
+        voice = None if voice in (None, "", "default") else voice  # "default" = the provider's own default voice
         if voice and voice not in self._s.tts_allowed_voices:
             from app.errors import TtsInvalidVoiceError
             raise TtsInvalidVoiceError(f"Unsupported voice: {voice}")
-        self._chat._store.bind_session(
+        session = self._chat._store.bind_session(
             sid,
             system_prompt=system_prompt,
             language=lang,
             voice=voice,
             agent_id=agent_id,
+            knowledge_token=knowledge_token,
         )
+        if test_mode:
+            session.test_mode = True
+            session.call_started = session.call_ended = True  # no call-started / call-ended workflow events for a test
+        if self._chat.call_events is not None:
+            self._chat.call_events.session_started(sid, session)  # background: never delays the session or the audio
+        history_problem = "conversation history is not available"
+        if test_mode:
+            history_problem = "this is an automated test session"  # never saved to Conversations
+        elif self._chat.history is not None:
+            history_problem = self._chat.history.session_started(sid, knowledge_token, agent_id)  # queues the registration; never waits
+        knowledge = self._chat.knowledge_available
         return {
             "session_id": sid,
             "agent_id": agent_id,
             "language": lang,
             "voice": voice,
+            # Will this conversation be saved to the history? If not, the UI says why instead of implying it was.
+            "history_enabled": history_problem is None,
+            "history_problem": history_problem,
+            # Will answers for this session be grounded in the agent's knowledge? False tells the UI what is missing.
+            "knowledge_enabled": bool(knowledge and agent_id and knowledge_token),
+            "knowledge_problem": (
+                None if knowledge and agent_id and knowledge_token
+                else "VoiceAgent has no BACKEND_BASE_URL (set it in VoiceAgent/.env and restart VoiceAgent)" if not knowledge
+                else "no agent was selected" if not agent_id
+                else "you are not signed in (no token was sent)"
+            ),
         }
+
+    def end_session(self, session_id: str) -> bool:
+        """The client ended this conversation: report "call ended" (in the background) and forget the session."""
+        return self._chat._store.end_session(session_id) is not None  # the store's on_end hook reports it
 
     # ------------------------------------------------------------------ entry point
 
@@ -576,7 +606,20 @@ class VoiceStreamService:
             audio_complete=not turn.tts_dead, sentences=turn.sentences, audio_bytes=turn.audio_bytes,
             first_text_ms=ms(turn.first_text_ms), first_audio_ms=ms(turn.first_audio_ms),
             transcript_ms=ms(turn.transcript_ms), total_ms=ms((self._clock() - turn.started) * 1000),
+            knowledge=self._knowledge_report(turn),
+            tools=self._tools_report(turn),
         )
+
+    def _knowledge_report(self, turn: _Turn) -> dict[str, Any]:
+        """Counts only: whether this answer was grounded and in how many passages (never the passages themselves)."""
+        session = self._chat._store.get(turn.session_id)
+        report = getattr(session, "last_knowledge", None)
+        return {k: v for k, v in (report or {"enabled": False, "reason": "no_session"}).items() if k != "context_chars"}
+
+    def _tools_report(self, turn: _Turn) -> dict[str, Any]:
+        """Which tools ran this turn and how each ended (names and statuses only, never arguments or results)."""
+        session = self._chat._store.get(turn.session_id)
+        return getattr(session, "last_tools", None) or {"enabled": False}
 
     def _log_finished(self, turn: _Turn, outcome: str, error_code: str | None, stage: str | None) -> None:
         """One line per turn: outcome, stage, mode, counts and timings. Never text, transcripts, audio, keys or ids."""

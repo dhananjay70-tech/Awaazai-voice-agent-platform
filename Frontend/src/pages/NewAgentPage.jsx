@@ -7,6 +7,7 @@ import { ErrorAlert } from '../components/ui/Alert.jsx'
 import Button from '../components/ui/Button.jsx'
 import Field from '../components/ui/Field.jsx'
 import { useToast } from '../components/ui/ToastContext.js'
+import { useActiveWorkspaceId } from '../utils/workspaces.js'
 import { useAgentFormState } from '../hooks/useAgentForm.js'
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard.jsx'
 import { backendFieldsToForm, emptyAgentForm, formToCreatePayload, isDirty, MAX_DESCRIPTION, MAX_NAME, MAX_SYSTEM_PROMPT, validateAgentForm } from '../utils/agentForm.js'
@@ -19,6 +20,7 @@ const BLANK = emptyAgentForm()
 export default function NewAgentPage() {
   const navigate = useNavigate()
   const toast = useToast()
+  const workspaceId = useActiveWorkspaceId() // agents are created in the workspace being worked in (null = personal)
   const { form, setForm, errors, setErrors, set } = useAgentFormState(BLANK)
   const [templateId, setTemplateId] = useState('blank')
   const [creating, setCreating] = useState(false)
@@ -44,7 +46,7 @@ export default function NewAgentPage() {
     setCreating(true)
     setCreateError(null)
     try {
-      const created = await api.agents.create(formToCreatePayload(form))
+      const created = await api.agents.create({ ...formToCreatePayload(form), ...(workspaceId ? { workspace_id: workspaceId } : {}) })
       const template = templateById(templateId)
       if (template) saveFirstMessageDraft(created.id, template.firstMessage) // a local draft: the backend has no such field
       allowLeave()

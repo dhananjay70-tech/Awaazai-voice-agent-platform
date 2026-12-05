@@ -61,11 +61,23 @@ export default function HelpPage() {
       </section>
 
       <Alert tone="info" title="What is not available yet">
-        Saved conversations, knowledge sources, tools, workflows, phone numbers, analytics and team management have no backend yet. Their pages say so, and nothing on them is simulated.
+        Saved conversations, phone numbers, analytics and team management have no backend yet. Their pages say so, and nothing on them is simulated.
+      </Alert>
+
+      <Alert tone="info" title="Tools">
+        Create HTTP API tools, use approved built-in functions, or connect an application on the Tools page, then attach the tools to an agent in its Tools tab. During a conversation the AI decides when to use an attached, enabled tool; the backend checks and runs it. Actions that change data ask the caller to confirm first. Secrets need TOOLS_ENCRYPTION_KEY in Backend/.env. Running your own code is not supported.
+      </Alert>
+
+      <Alert tone="info" title="Workflows">
+        A workflow is an ordered list of steps (run a tool, run an approved function, call an API, summarize or extract from the conversation, check a condition) that starts when a call starts or ends, when the agent decides to act, or when you test it. A new workflow stays disabled until you enable it. Call-ended workflows run in the background after the conversation. Steps that change data need a person’s confirmation, so they work with manual and agent-action triggers only. Email, SMS, calendar and CRM actions are not built in: connect your own API with an HTTP API tool.
+      </Alert>
+
+      <Alert tone="info" title="Knowledge base">
+        Upload PDF, TXT or CSV files or add a public website, then attach the sources to an agent in its studio. During a conversation the agent looks up the most relevant passages and answers from them. This needs GEMINI_API_KEY in Backend/.env (for embeddings) and BACKEND_BASE_URL in VoiceAgent/.env.
       </Alert>
 
       <Alert tone="warning" title="About voice tests">
-        The voice service does not apply an agent’s saved prompt or voice settings yet, and it has no authentication, so tests only work against a service on your own machine. Your sign-in lasts 30 minutes and is lost when you reload the page.
+        Voice tests use the agent’s saved prompt and knowledge, but not its saved voice settings yet. The voice service has no authentication, so tests only work against a service on your own machine. Your sign-in lasts 30 minutes and is lost when you reload the page; after that, tests keep working but stop using the agent’s knowledge until you sign in again.
       </Alert>
     </div>
   )

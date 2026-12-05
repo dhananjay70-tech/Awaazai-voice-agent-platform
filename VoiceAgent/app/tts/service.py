@@ -62,7 +62,11 @@ class TtsService:
         if aclose is not None:
             await aclose()
 
-    def prepare(self, *, text: str, language: str, voice: str | None) -> AsyncIterator[bytes]:
+    def prepare_telephony(self, *, text: str, language: str, voice: str | None) -> AsyncIterator[bytes]:
+        """Like prepare(), but the audio is 8 kHz mu-law for a phone call."""
+        return self.prepare(text=text, language=language, voice=voice, telephony=True)
+
+    def prepare(self, *, text: str, language: str, voice: str | None, telephony: bool = False) -> AsyncIterator[bytes]:
         """Validate eagerly (so errors are plain JSON responses) and return the not-yet-started audio generator."""
         if self._provider is None:
             raise TtsNotConfiguredError()
@@ -72,9 +76,11 @@ class TtsService:
             voice = self._provider.default_voice_for(language)
         elif voice not in self._s.tts_allowed_voices:
             raise TtsInvalidVoiceError()
-        return self._stream(self._provider, text, language, voice)
+        if telephony and not hasattr(self._provider, "stream_telephony"):
+            raise TtsNotConfiguredError()  # this provider has no phone-quality output
+        return self._stream(self._provider, text, language, voice, telephony)
 
-    async def _stream(self, provider: TTSProvider, text: str, language: str, voice: str) -> AsyncIterator[bytes]:
+    async def _stream(self, provider: TTSProvider, text: str, language: str, voice: str, telephony: bool = False) -> AsyncIterator[bytes]:
         started = self._clock()
         audio_bytes = chunks = 0
         first_audio_ms: float | None = None
@@ -82,7 +88,7 @@ class TtsService:
         upstream: AsyncIterator[bytes] | None = None
         try:
             async with self.limiter.slot():
-                upstream = provider.stream(text=text, voice=voice, language=language)
+                upstream = (provider.stream_telephony if telephony else provider.stream)(text=text, voice=voice, language=language)
                 while True:
                     remaining = self._s.tts_stream_timeout_seconds - (self._clock() - started)
                     try:

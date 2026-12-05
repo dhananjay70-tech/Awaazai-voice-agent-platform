@@ -10,7 +10,7 @@ const VOICE_URL = import.meta.env.VITE_VOICE_AGENT_WS_URL || DEFAULT_VOICE_URL
  * playground. `voiceLanguage` is a VoiceAgent mode ('english' | 'hindi' | 'hinglish') or null when none applies.
  * `compact` is the narrow right-hand studio panel: same facts, shorter wording.
  */
-export default function VoiceTestPanel({ agentName, languageText, voiceLanguage, unsupportedMessage, agentNote, compact = false }) {
+export default function VoiceTestPanel({ agentName, languageText, voiceLanguage, unsupportedMessage, agentNote, agent = null, compact = false }) {
   const serviceStatus = useVoiceServiceStatus()
   const urlCheck = validateVoiceUrl(VOICE_URL)
   const status = describeVoiceStatus(serviceStatus)
@@ -18,11 +18,23 @@ export default function VoiceTestPanel({ agentName, languageText, voiceLanguage,
 
   return (
     <div className="page-stack" style={compact ? { gap: 'var(--space-3)' } : undefined}>
-      {compact ? (
+      {agent && compact && (
+        <Alert tone="info" title="Local test with the saved agent">
+          Answers use the saved prompt, attached knowledge and the agent’s enabled, attached tools. Saved voice settings are not applied yet. The voice service only runs on your own machine.
+        </Alert>
+      )}
+      {agent && !compact && (
+        <Alert tone="info" title="Local development test with the saved agent">
+          This page talks directly to the voice service on your own machine, which has no authentication and is not allowed outside localhost. Each conversation starts from the agent’s saved prompt and
+          searches its attached knowledge for every question and can use its enabled, attached tools. Saved voice settings (voice, speed) are not applied yet.
+        </Alert>
+      )}
+      {!agent && compact && (
         <Alert tone="warning" title="Local test: saved settings not applied">
           The voice service ignores this agent’s saved prompt and voice settings, and only runs on your own machine.
         </Alert>
-      ) : (
+      )}
+      {!agent && !compact && (
         <Alert tone="warning" title="Local development test: saved agent settings are not applied">
           This page talks directly to the voice service on your own machine, which has no authentication and is not allowed outside localhost. It does not use an agent’s saved instructions or voice settings yet,
           so replies show how voice conversations work, not how a specific agent would answer.
@@ -45,7 +57,7 @@ export default function VoiceTestPanel({ agentName, languageText, voiceLanguage,
         </Alert>
       )}
       {canTest && (
-        <LivePlayground key={voiceLanguage} url={urlCheck.url} voiceLanguage={voiceLanguage} agentName={agentName} languageText={languageText} compact={compact} />
+        <LivePlayground key={`${agent?.id ?? 'general'}:${voiceLanguage}`} url={urlCheck.url} agent={agent} voiceLanguage={voiceLanguage} agentName={agentName} languageText={languageText} compact={compact} />
       )}
     </div>
   )

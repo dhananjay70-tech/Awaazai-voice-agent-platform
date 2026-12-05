@@ -157,11 +157,10 @@ describe('agent studio layout', () => {
   })
 
   it.each([
-    ['Workflow', 'Workflows are not available yet'],
-    ['Knowledge Base', 'Knowledge ingestion is not connected yet'],
+    ['Workflow', /Steps that run when a call starts or ends/],
     ['Analysis', 'Analysis is not available yet'],
-    ['Tools', 'Tools are not available yet'],
-    ['Tests', 'Automated tests are not available yet'],
+    ['Tools', /Choose which tools this agent may call/],
+    ['Tests', /Tests are scripted conversations/],
     ['Widget', 'Visual preview only'],
     ['Security', 'Voice session authentication'],
     ['Advanced', 'Language behaviour'],
@@ -179,7 +178,7 @@ describe('agent studio layout', () => {
     unmount()
     renderApp('/agents/a1/knowledge')
     expect((await screen.findByRole('tab', { name: 'Knowledge Base' })).getAttribute('aria-selected')).toBe('true')
-    expect(await screen.findByText('Knowledge ingestion is not connected yet')).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Knowledge for Alpha' })).toBeTruthy()
   })
 
   it('arrow keys, Home and End move between tabs', async () => {
@@ -244,8 +243,7 @@ describe('agent studio editing', () => {
     await user.clear(prompt)
     await user.type(prompt, 'New prompt')
     await user.selectOptions(screen.getByLabelText('Language'), 'hi')
-    await user.type(screen.getByLabelText('Voice provider (optional)'), 'p')
-    await user.type(screen.getByLabelText('Voice ID (optional)'), 'v')
+    await user.selectOptions(await screen.findByLabelText('Voice'), 'aayan_hi_conversational')
     const speed = screen.getByLabelText('Speaking speed value')
     await user.clear(speed)
     await user.type(speed, '1.4')
@@ -254,7 +252,7 @@ describe('agent studio editing', () => {
       expect(api.agents.update).toHaveBeenCalledWith('a1', {
         system_prompt: 'New prompt',
         language: 'hi',
-        voice_config: { provider: 'p', voice_id: 'v', speed: 1.4 },
+        voice_config: { provider: 'sarvam', voice_id: 'aayan_hi_conversational', speed: 1.4 },
       }),
     )
   })
@@ -268,7 +266,7 @@ describe('agent studio editing', () => {
     expect(screen.getByText('hinglish')).toBeTruthy()
   })
 
-  it('refuses a speed outside 0.5 to 2.0 and keeps the preview button disabled with an explanation', async () => {
+  it('refuses a speed outside 0.5 to 2.0 while voice preview stays available', async () => {
     const user = userEvent.setup()
     renderApp('/agents/a1')
     const speed = await screen.findByLabelText('Speaking speed value')
@@ -277,8 +275,10 @@ describe('agent studio editing', () => {
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
     expect(await screen.findByText('Speed must be between 0.5 and 2.')).toBeTruthy()
     expect(api.agents.update).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Preview voice' }).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByText(/no preview service that returns playable audio/)).toBeTruthy()
+    // the preview is a real service call now: it is enabled once the catalogue has loaded
+    const preview = await screen.findByRole('button', { name: 'Preview voice' })
+    await waitFor(() => expect(preview.hasAttribute('disabled')).toBe(false))
+    expect(screen.getByText(/Plays a short sample/)).toBeTruthy()
   })
 
   it('validation errors are shown beside the field and block the request', async () => {
@@ -449,8 +449,7 @@ describe('saving is confirmed by the server', () => {
     await user.clear(screen.getByLabelText(/Description/))
     await user.type(screen.getByLabelText(/Description/), 'Edited description')
     await user.selectOptions(screen.getByLabelText('Language'), 'hi-Latn')
-    await user.type(screen.getByLabelText('Voice provider (optional)'), 'deepgram')
-    await user.type(screen.getByLabelText('Voice ID (optional)'), 'aura')
+    await user.selectOptions(await screen.findByLabelText('Voice'), 'simran_enhi_customer')
     const speed = screen.getByLabelText('Speaking speed value')
     await user.clear(speed)
     await user.type(speed, '1.4')
@@ -465,7 +464,7 @@ describe('saving is confirmed by the server', () => {
       system_prompt: 'Edited prompt',
       language: 'hi-Latn',
       is_active: false,
-      voice_config: { provider: 'deepgram', voice_id: 'aura', speed: 1.4 },
+      voice_config: { provider: 'sarvam', voice_id: 'simran_enhi_customer', speed: 1.4 },
     })
     expect(server.agents.get('a1')).toMatchObject({
       name: 'Edited',
@@ -473,7 +472,7 @@ describe('saving is confirmed by the server', () => {
       system_prompt: 'Edited prompt',
       language: 'hi-Latn',
       is_active: false,
-      voice_config: { provider: 'deepgram', voice_id: 'aura', speed: 1.4 },
+      voice_config: { provider: 'sarvam', voice_id: 'simran_enhi_customer', speed: 1.4 },
     })
   })
 

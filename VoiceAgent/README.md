@@ -655,6 +655,52 @@ Never logged or returned: API keys, the user's text, transcripts, Gemini's reply
 - **Offline over real sockets:** a real Uvicorn server and a real WebSocket client verify progressive delivery of binary audio and that sentence 1 is heard before Gemini produces sentence 2.
 - **NOT tested: any real provider call through this endpoint** (Deepgram, Gemini, Sarvam), real latency, or how Hindi/Hinglish sounds. Live runs are billable and must be started by you.
 
+## Automatic LLM provider fallback
+
+Every model call (`/chat`, `/chat/stream`, `/voice/stream`) goes through one `FallbackProvider` (`app/llm/fallback.py`). When a provider fails, the next one in the priority list answers the **same** request: the same system instruction (agent prompt, language rule, retrieved knowledge) and the same conversation history are handed over unchanged.
+
+| Priority | Provider | Credentials | Model variable (default) | Protocol |
+|---|---|---|---|---|
+| 1 | Google Gemini | `GEMINI_API_KEY` | `GEMINI_MODEL` | google-genai SDK |
+| 2 | Groq | `GROQ_API_KEY` | `GROQ_MODEL` (`qwen/qwen3.8-27b`) | OpenAI-compatible |
+| 3 | OpenRouter | `OPENROUTER_API_KEY` | `OPENROUTER_MODEL` (`poolside/laguna-s-2.1:free`) | OpenAI-compatible |
+| 4 | Cloudflare Workers AI | `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` | `CLOUDFLARE_MODEL` (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`) | OpenAI-compatible |
+
+These are four independent providers, each with its own key, model and endpoint (no key rotation). Order: `LLM_PROVIDER_PRIORITY=gemini,groq,openrouter,cloudflare` (or, if unset, `LLM_PROVIDER` first and the rest in the default order). A provider without credentials is skipped and reported at startup; an unknown name stops startup.
+
+**What switches providers:** HTTP 429 / quota (also 402), 500/502/503/504, timeouts, connection errors, an unavailable or overloaded model (404), an empty reply, and rejected credentials (401/403, logged as a configuration error naming the variable to check, never its value). **What does not:** an invalid request (400/422), because another provider would only receive the same bad request.
+
+**Safety rules**
+- One attempt per provider per request; a quota-exhausted provider is never retried inside the same request.
+- A failed provider is skipped for a cooldown (`LLM_COOLDOWN_RATE_LIMIT_SECONDS` 60, `LLM_COOLDOWN_UNAVAILABLE_SECONDS` 20 growing up to 5x on repeats, `LLM_COOLDOWN_AUTH_SECONDS` 600), so concurrent requests do not each rediscover the same outage. If every provider is cooling down they are still tried in order.
+- **Streaming never duplicates text.** A stream moves to the next provider only while nothing visible has been delivered. Once text reached the caller, a failure is raised as an error instead of restarting elsewhere.
+- Timeouts: `LLM_CONNECT_TIMEOUT_SECONDS` (5) reaches a provider quickly or skips it; `LLM_TIMEOUT_SECONDS` bounds the response; `LLM_FALLBACK_DELAY_SECONDS` (0) is an optional pause before trying the next one.
+- If every provider fails, the client gets one controlled error, `503 llm_all_providers_failed`. With a single configured provider its own specific error (`llm_rate_limited`, ...) is kept.
+
+`GET /llm/status` (no secrets: names, models, `available | cooling_down | not_configured`, failure category, seconds left) is served to signed-in users by the Backend at `GET /api/v1/voice-agent/llm-status` and shown on the Home page.
+
+**Logs** (names and categories only): `llm fallback: provider=gemini failed (rate_limit), trying groq`, `llm served by provider=groq model=... attempts=2 (fallback)`, `llm all providers failed: gemini=rate_limit, groq=auth, ...`.
+
+**Provider notes (verified with real calls, October 2026).** Groq retires models: `llama-3.3-70b-versatile` is no longer offered to this key, and `openai/gpt-oss-*` models returned empty streams or odd Unicode, so `qwen/qwen3.8-27b` is used. OpenRouter's `openrouter/free` auto-router once answered with a safety classifier ("User Safety: safe"), so a specific model is configured; free OpenRouter models are heavily rate limited and change often. Cloudflare has a daily free allowance. Gemini's free tier allows 20 requests per day per model. Llama/Qwen/Laguna answers in Hindi and Hinglish are good but not identical to Gemini's, and fallback models can be less careful with details, so check important answers. The `*-lite` Gemini models refuse `thinking_budget=0`; the provider retries without it automatically.
+
+Embeddings for the knowledge base are not part of this chain: vectors from different models are not comparable, so those stay on Gemini embeddings (Backend).
+
+## Knowledge-grounded answers
+
+An agent can answer from the documents and websites attached to it in the Backend's knowledge base. The knowledge base itself (files, embeddings, pgvector) lives in the **Backend**; VoiceAgent only asks it for the relevant passages.
+
+1. The browser calls `POST /voice/session` with `agent_id`, `system_prompt` and an `Authorization: Bearer <user token>` header, then uses the returned `session_id` in the `WS /voice/stream` config message. (CORS allows the pages listed in `STT_ALLOWED_ORIGINS`.)
+2. For every user message, `ChatService` calls `POST {BACKEND_BASE_URL}/api/v1/knowledge/search` with that user's token and the agent id. The Backend enforces ownership, so a session can only read knowledge attached to an agent its user owns. The previous question is included in the search so follow-ups ("and when is it open?") still find the right passage.
+3. The passages are added to the system instruction inside a `<knowledge>` fence, labelled as reference data (not instructions; text that tries to close the fence is stripped). If the agent has documents but nothing matched, Gemini is told to say it does not know instead of inventing facts.
+
+**Strict factual grounding.** Whenever an agent has knowledge, its instruction carries these rules after the excerpts: answer factual questions from the retrieved knowledge and conversation; for a question about a specific platform use only facts explicitly about that platform; never combine statistics across platforms unless a combined total is asked for; never invent numbers or infer a platform figure from a general total; if the exact answer is not there, say the documents do not specify it instead of substituting another platform's figure; stay concise; and when adding figures, say the addition out loud so it can be checked. The Backend also tells the agent what the question is about (`focus`) and labels each excerpt `specific`, `combined` or `general`. If the question names something for which no excerpt has a specific figure, the instruction says so explicitly and, if a combined figure exists, to report it only as a combined figure with every name it covers. Excerpts show their source and section: `(from resume.pdf · Awards)`.
+
+Configure with `BACKEND_BASE_URL` (empty = no grounding, everything else unchanged), `KNOWLEDGE_TIMEOUT_SECONDS` and `KNOWLEDGE_MAX_CONTEXT_CHARS`.
+
+**Failure policy:** retrieval is best effort. A slow, unreachable or rejecting Backend (or an expired token; tokens last 30 minutes) means that turn is answered **without** knowledge; one warning with only the failure category is logged, never the question, excerpts or token. The token lives only in the in-memory session, is sent only to `BACKEND_BASE_URL` (redirects are not followed) and is never returned or logged.
+
+Verified end to end with real Gemini and a real pgvector database: an agent with an uploaded document answered a question about a made-up product warranty correctly, a follow-up too, and the same agent without the document did not know it.
+
 ## Conversation sessions
 
 History is kept per `session_id` **in memory only**, shared by `/chat` and `/chat/stream`:
@@ -662,6 +708,25 @@ History is kept per `session_id` **in memory only**, shared by `/chat` and `/cha
 - Bounded by turns, characters, number of sessions and idle time. Beyond `SESSION_MAX_SESSIONS` the least recently used idle session is evicted; a session that is mid-request is never evicted.
 - A reply is added to the history only after it was generated successfully and completely. Failed, timed-out, empty or cancelled generations leave the history exactly as it was.
 - **Nothing is written to disk or a database. Sessions are lost on restart and are not shared between worker processes**, so run a single worker until a shared store is justified.
+
+## Phone calls (Plivo)
+
+`WS /telephony/plivo/stream?token=…` is the audio endpoint Plivo connects to for an inbound call (see the Backend README for the whole flow and the Render settings). It is a separate adapter (`app/telephony/`) over the same STT, `ChatService` and TTS as `/voice/stream`, which is unchanged: Plivo's 8 kHz mu-law is decoded to 8 kHz linear16 for Deepgram STT (pure-Python G.711, since Python 3.13 removed `audioop`), each finished utterance runs through the agent (prompt, history, knowledge, tools), and each reply sentence is synthesized at 8 kHz (Deepgram: `encoding=mulaw&sample_rate=8000&container=none`; Sarvam: `linear16` at 8000 Hz encoded to mu-law here, any WAV header skipped) and sent back as `playAudio`. If the caller speaks while the agent is talking, the reply is cancelled and `clearAudio` is sent (barge-in). The handshake is refused without a well-formed token; the token is trusted only once the Backend accepts it (single use). Any end of the call closes the STT session, ends the conversation (history + call-ended workflows) and tells the Backend. `TELEPHONY_MAX_CONCURRENT_CALLS` caps simultaneous calls. The agent does not speak first (there is no saved greeting yet).
+
+## Automated agent tests
+
+The Backend's *Tests* feature drives a normal conversation through this service: `POST /voice/session` with `"test_mode": true` (the agent's prompt, the user's token for knowledge/tools; **not** recorded in Conversations, no call-started/ended workflow events), then `POST /agent-test/turn {session_id, message, language}` per scripted message, which runs the same `ChatService` as a real call and returns the reply plus `knowledge: {sources: [names]}` and `tools: {calls: [{name, status}]}` (names and statuses only, never passages, arguments or results). Only test-mode sessions are accepted there. `POST /llm/complete` also accepts `task: "judge"` (server-written instruction; the conversation is data) for the optional AI judge.
+
+## Conversation history
+
+With `BACKEND_BASE_URL` set and a signed-in user, each conversation bound to a session (`POST /voice/session`) is saved by the Backend (see its README): registered when the session is bound, the user's message when a turn starts, the assistant reply once when it is finalized (the same point where it enters the session history, not per token and not again on `done`), and the final status when the session ends (explicit end or idle expiry).
+
+- **Auth:** the user's own bearer token is forwarded; the Backend derives the owner from it. A session with no token (not signed in) or with `HISTORY_ENABLED=false` is **not** saved, and `POST /voice/session` says so (`history_enabled: false` + `history_problem`), which the Playground shows as "This conversation will not be saved".
+- **Never in the audio path:** writes go through one bounded queue and background worker per conversation, in order. If the Backend is slow the queue fills (`HISTORY_QUEUE_SIZE`), then the oldest waiting write is dropped. A failed write is retried (network/5xx only, `HISTORY_RETRIES`) and then dropped. Every loss is counted and stored with the conversation as `unsaved_writes`, so the UI says "part of this conversation could not be saved" instead of pretending. A rejected token (401) stops further calls for that conversation.
+- **Status:** `completed` if the agent answered at least once; `failed` (with the error code) if turns failed and none was answered; `cancelled` if nothing was said or the caller left before an answer.
+- **Summary (optional, `HISTORY_SUMMARY_ENABLED=true`, off by default):** after the conversation is finalized the model summarizes the **saved** transcript (read back from the Backend) and may state an outcome only when it is clearly shown; anything unparseable or `unknown` is dropped. A failure never touches the transcript.
+- **Logs:** counts and categories only; never transcript text or tokens.
+- **Limitation:** access tokens last 30 minutes. A call longer than that can no longer be written (the Backend answers 401); it is counted as unsaved and the Backend later closes the record as `interrupted`.
 
 ## Security (read this before exposing the service)
 

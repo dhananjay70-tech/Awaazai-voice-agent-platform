@@ -38,7 +38,7 @@ export default function PlaygroundPage() {
       {error && <ErrorState error={error} title="We couldn’t load your agents" onRetry={reload} />}
 
       <div className="card form-grid">
-        <Field as="select" label="Agent" value={agentId} onChange={chooseAgent} disabled={loading} hint="Optional. The voice service does not use the agent’s instructions yet.">
+        <Field as="select" label="Agent" value={agentId} onChange={chooseAgent} disabled={loading} hint="Optional. With an agent, answers use its saved prompt and attached knowledge.">
           <option value={NO_AGENT}>{loading ? 'Loading agents…' : 'No agent (general test)'}</option>
           {(agents ?? []).map((item) => (
             <option key={item.id} value={item.id}>
@@ -62,6 +62,7 @@ export default function PlaygroundPage() {
       )}
 
       <VoiceTestPanel
+        agent={agent}
         agentName={agent ? agent.name : 'None (general test)'}
         languageText={languageLabel(languageTag)}
         voiceLanguage={voiceLanguage}

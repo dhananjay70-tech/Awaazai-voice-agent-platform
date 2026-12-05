@@ -18,6 +18,7 @@ function Talk({ agent }) {
         </span>
       </div>
       <VoiceTestPanel
+        agent={agent}
         agentName={agent.name}
         languageText={languageLabel(agent.language)}
         voiceLanguage={voiceLanguage}

@@ -80,6 +80,14 @@ class LLMProviderError(AppError):
     message = "The AI provider failed to process the request."
 
 
+class LLMAllProvidersFailedError(AppError):
+    """Every configured AI provider was tried (or is cooling down) and none could answer."""
+
+    status_code = 503
+    code = "llm_all_providers_failed"
+    message = "All configured AI providers are unavailable or rate limited right now. Please try again shortly."
+
+
 class GenerationCapacityError(AppError):
     status_code = 503
     code = "generation_capacity_reached"

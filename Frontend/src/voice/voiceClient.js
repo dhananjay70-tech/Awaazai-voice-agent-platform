@@ -26,9 +26,14 @@ export class VoiceClient {
    * @param {string} options.url                 ws://127.0.0.1:8001/voice/stream (validated: loopback only)
    * @param {(state: object) => void} options.onChange
    * @param {object} options.deps                { WebSocket, startCapture, createPlayer, setTimeout, clearTimeout, origin }
+   * @param {(language: string) => Promise<string|null>} [options.prepareSession]
+   *        Optional. Called once before the first turn of a conversation to bind it to a saved agent; returns the
+   *        session id to use. When it throws, the turn fails (it never silently falls back to a generic assistant).
    */
-  constructor({ url, onChange = () => {}, deps = {} }) {
+  constructor({ url, onChange = () => {}, deps = {}, prepareSession = null, endSession = null }) {
     this.url = url
+    this.prepareSession = prepareSession
+    this.endSession = endSession // (sessionId) => void: tells the voice service this conversation is over (call-ended workflows)
     this.onChange = onChange
     this.WebSocketCtor = deps.WebSocket ?? globalThis.WebSocket
     this.startCapture = deps.startCapture ?? realStartCapture
@@ -75,7 +80,7 @@ export class VoiceClient {
     turn.sampleRate = capture.sampleRate
     this.#set(withPhase(this.state, 'connecting'))
     turn.timer = this.setTimer(() => this.stop(), MAX_RECORD_SECONDS * 1000) // the server stops listening after 120 s
-    this.#connect(turn)
+    this.#prepareThenConnect(turn)
   }
 
   /** The user finished speaking: flush the last audio, send `end`, and keep listening for the answer. */
@@ -113,7 +118,7 @@ export class VoiceClient {
     }
     turn.text = message
     this.#set(beginTurn(this.state, { language, phase: 'connecting' }))
-    this.#connect(turn)
+    this.#prepareThenConnect(turn)
   }
 
   /** Abort the turn: close the socket, release the microphone, stop any sound that is playing. */
@@ -126,13 +131,28 @@ export class VoiceClient {
 
   /** Forget the conversation: the next turn starts a fresh server session. */
   newConversation() {
+    const finished = this.state.sessionId
     this.cancel()
     this.#set({ ...initialState })
+    this.#reportEnd(finished)
   }
 
   dispose() {
     this.disposed = true // first: nothing is reported to a component that is going away
+    const finished = this.state.sessionId
     this.cancel()
+    this.#reportEnd(finished)
+  }
+
+  /** Best effort and never blocking: a failure here only means the "call ended" workflows do not run for this call. */
+  #reportEnd(sessionId) {
+    if (!sessionId || !this.endSession) return
+    try {
+      const result = this.endSession(sessionId)
+      if (result && typeof result.catch === 'function') result.catch(() => {})
+    } catch {
+      // ignored on purpose
+    }
   }
 
   // ------------------------------------------------------------------ connection
@@ -155,6 +175,21 @@ export class VoiceClient {
     this.#set(beginTurn(this.state, { language: turn.language, phase: 'connecting' }))
     this.#fail(turn, 'unsafe_url', check.reason)
     return false
+  }
+
+  /** Bind the conversation to its agent first (only at its start), then open the socket. */
+  async #prepareThenConnect(turn) {
+    if (this.prepareSession && !this.state.sessionId) {
+      try {
+        const sessionId = await this.prepareSession(turn.language)
+        if (turn.ended || this.turn !== turn) return // cancelled while the session was being prepared
+        if (sessionId) this.#set({ ...this.state, sessionId })
+      } catch (error) {
+        if (this.turn === turn) this.#fail(turn, 'session_failed', error?.message || 'The voice service could not prepare this agent.')
+        return
+      }
+    }
+    this.#connect(turn)
   }
 
   #connect(turn) {

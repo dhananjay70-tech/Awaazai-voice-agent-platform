@@ -1,5 +1,8 @@
 import { AudioLines, MessageSquare, Search, Sparkles, Users, Webhook } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
+import { api } from '../api/index.js'
+import Button from '../components/ui/Button.jsx'
+import { useResource } from '../hooks/useResource.js'
 import { ComingSoonButton, ComingSoonNotice } from '../components/ui/ComingSoon.jsx'
 import { EmptyState } from '../components/ui/States.jsx'
 
@@ -14,6 +17,8 @@ const CATALOG = [
 const CATEGORIES = ['All', ...new Set(CATALOG.map((item) => item.category))]
 
 export default function IntegrationsPage() {
+  const fetchCatalog = useCallback((signal) => api.tools.catalog({ signal }), [])
+  const { data: catalog } = useResource(fetchCatalog)
   const [category, setCategory] = useState('All')
   const [query, setQuery] = useState('')
 
@@ -31,8 +36,36 @@ export default function IntegrationsPage() {
         </div>
       </div>
 
-      <ComingSoonNotice title="No integrations are available yet">
-        The cards below show the kinds of integrations planned. None can be connected in this version, and none is connected.
+      {catalog && catalog.integrations.length > 0 && (
+        <section className="page-stack" style={{ gap: 'var(--space-3)' }} aria-labelledby="available-now">
+          <h3 className="section-title" id="available-now">
+            Available now
+          </h3>
+          <div className="source-grid">
+            {catalog.integrations.map((provider) => {
+              const connection = provider.connection
+              return (
+                <article className="card source-card" key={provider.provider} aria-label={provider.title}>
+                  <span className="state-icon">
+                    <Webhook size={22} aria-hidden="true" />
+                  </span>
+                  <h3>{provider.title}</h3>
+                  <p>{provider.description}</p>
+                  <span className={`badge ${connection?.status === 'connected' ? 'badge-success' : connection ? 'badge-danger' : ''}`}>
+                    {connection?.status === 'connected' ? `Connected${connection.account_label ? ` · ${connection.account_label}` : ''}` : connection ? 'Credentials not working' : 'Not connected'}
+                  </span>
+                  <Button to="/tools" variant={connection ? 'secondary' : 'primary'}>
+                    {connection ? 'Manage in Tools' : 'Set up in Tools'}
+                  </Button>
+                </article>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      <ComingSoonNotice title="Most integrations are not available yet">
+        Only the integrations listed under “Available now” can be connected. The cards below show the kinds of integrations planned: none of them can be connected in this version, and none is connected.
       </ComingSoonNotice>
 
       <div className="toolbar" role="search" aria-label="Filter integrations">

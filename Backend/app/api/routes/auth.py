@@ -13,6 +13,7 @@ from app.core.security import (
 from app.models.user import User
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
 from app.schemas.user import UserRead
+from app.services.workspaces import add_personal_workspace
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -30,6 +31,8 @@ def register(payload: RegisterRequest, db: DbDep, limiter: RateLimiterDep, clien
     )
     db.add(user)
     try:
+        db.flush()
+        add_personal_workspace(db, user)  # every account has a personal workspace from the start
         db.commit()
     except IntegrityError as exc:  # two simultaneous registrations: the unique constraint wins
         db.rollback()

@@ -265,9 +265,13 @@ def test_blank_sarvam_key_in_env_means_not_configured():
 
 
 def test_allowed_voices_follow_the_selected_provider():
-    assert make_settings().tts_allowed_voices == {"aura-2-thalia-en"}
-    assert sarvam_settings().tts_allowed_voices == {"dev_en_conversational", "kavya_hi_conversational", "simran_enhi_customer"}
-    assert "aura-2-thalia-en" not in sarvam_settings().tts_allowed_voices
+    deepgram_voices = make_settings().tts_allowed_voices
+    assert {"aura-2-thalia-en", "aura-2-zeus-en"} <= deepgram_voices  # default model + the published Aura-2 catalogue
+    assert "dev_en_conversational" not in deepgram_voices
+
+    sarvam_voices = sarvam_settings().tts_allowed_voices
+    assert {"dev_en_conversational", "kavya_hi_conversational", "simran_enhi_customer", "ishita_en_customer"} <= sarvam_voices
+    assert "aura-2-thalia-en" not in sarvam_voices
 
 
 @pytest.mark.parametrize(

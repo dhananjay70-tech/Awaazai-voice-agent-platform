@@ -20,7 +20,12 @@ def test_schema_name():
 
 
 def test_every_table_is_in_awaazai_schema():
-    assert {t.name for t in Base.metadata.tables.values()} == {"users", "agents", "rate_limits"}
+    assert {t.name for t in Base.metadata.tables.values()} == {
+        "users", "agents", "rate_limits", "knowledge_sources", "knowledge_chunks", "agent_knowledge_sources",
+        "tools", "agent_tools", "integration_connections", "tool_executions",
+        "workflows", "workflow_executions", "workflow_step_executions",
+        "conversations", "conversation_messages", "workspaces", "workspace_members", "workspace_invitations", "agent_tests", "agent_test_runs", "telephony_connections", "phone_numbers", "phone_calls", "telephony_nonces",
+    }
     for table in Base.metadata.tables.values():
         assert table.schema == "awaazai", table.name
 
@@ -56,7 +61,28 @@ def test_migration_sql_only_touches_awaazai():
     for statement in statements:
         if "CREATE SCHEMA IF NOT EXISTS awaazai" in statement:
             continue
+        if statement.strip().endswith("CREATE EXTENSION IF NOT EXISTS vector"):
+            continue  # pgvector: extensions are database-wide, so this one statement cannot be schema-scoped
         assert "awaazai." in statement, f"statement not scoped to awaazai: {statement[:120]}"
         assert "public." not in statement
     assert "CREATE TABLE awaazai.alembic_version" in sql  # version tracking is isolated too
     assert not re.search(r"\bDROP\b", sql)  # upgrade is purely additive
+
+
+def test_every_orm_column_is_created_by_the_migrations():
+    """Guards the production failure `column agents.knowledge_strict does not exist`: a model column with no migration
+    passes the SQLite tests (they build tables from the models) but breaks every query on the real database."""
+    env = {**os.environ, "DATABASE_URL": "postgresql://u:p@localhost:5432/x"}
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head", "--sql"],
+        cwd=BACKEND_DIR, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    sql = result.stdout
+    missing = []
+    for table in Base.metadata.tables.values():
+        created = re.search(rf"CREATE TABLE awaazai\.{table.name} \((.*?)\n\)", sql, re.S)
+        added = " ".join(re.findall(rf"ALTER TABLE awaazai\.{table.name} ADD COLUMN ([^;]*);", sql))
+        text = (created.group(1) if created else "") + " " + added
+        missing += [f"{table.name}.{col.name}" for col in table.columns if not re.search(rf"\b{col.name}\b", text)]
+    assert not missing, f"model columns without a migration: {missing}"

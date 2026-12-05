@@ -7,7 +7,8 @@ import { AgentStatusBadge } from '../components/agents/AgentCard.jsx'
 import Button from '../components/ui/Button.jsx'
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States.jsx'
 import VoiceServiceStatus from '../components/voice/VoiceServiceStatus.jsx'
-import { describeVoiceStatus, useVoiceServiceStatus } from '../components/voice/voiceStatus.js'
+import { describeLlmProviders } from '../components/voice/llmStatus.js'
+import { describeVoiceStatus, useLlmProviderStatus, useVoiceServiceStatus } from '../components/voice/voiceStatus.js'
 import { useResource } from '../hooks/useResource.js'
 import { firstName, formatDate } from '../utils/format.js'
 import { languageLabel } from '../utils/languages.js'
@@ -31,6 +32,7 @@ export default function DashboardPage() {
   const fetchAgents = useCallback((signal) => api.agents.list({ limit: COUNT_LIMIT, offset: 0 }, { signal }), [])
   const agentsResource = useResource(fetchAgents)
   const voiceResource = useVoiceServiceStatus()
+  const llmInfo = describeLlmProviders(useLlmProviderStatus())
 
   const { data: agents, loading, error, reload } = agentsResource
   const capped = agents?.length === COUNT_LIMIT
@@ -56,6 +58,14 @@ export default function DashboardPage() {
           <VoiceServiceStatus resource={voiceResource} />
           <span className="stat-note">{voiceInfo.detail ?? 'Reported by the backend · open the playground'}</span>
         </Link>
+        <div className="card stat">
+          <span className="stat-label">AI providers</span>
+          <span className={`badge ${llmInfo.tone}`} role="status">
+            <span className="dot" aria-hidden="true" />
+            {llmInfo.text}
+          </span>
+          <span className="stat-note">{llmInfo.detail ?? 'Automatic fallback between providers'}</span>
+        </div>
       </div>
 
       <div className="two-col">
@@ -141,7 +151,7 @@ export default function DashboardPage() {
             <Mic size={18} aria-hidden="true" /> Voice playground
           </Link>
           <Link to="/knowledge" className="card card-hover quick-link">
-            <BookOpen size={18} aria-hidden="true" /> Knowledge Base <span className="badge badge-warning">Soon</span>
+            <BookOpen size={18} aria-hidden="true" /> Knowledge Base
           </Link>
           <Link to="/integrations" className="card card-hover quick-link">
             <Plug size={18} aria-hidden="true" /> Integrations <span className="badge badge-warning">Soon</span>

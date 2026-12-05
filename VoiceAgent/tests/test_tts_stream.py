@@ -131,7 +131,7 @@ def test_invalid_requests_are_422_validation_errors_without_calling_the_provider
 def test_unknown_voice_is_rejected_not_passed_through():
     provider = FakeTTSProvider()
     with TestClient(make_app(provider), raise_server_exceptions=False) as client:
-        response = client.post("/tts/stream", json={"text": "hi", "voice": "aura-2-zeus-en"})
+        response = client.post("/tts/stream", json={"text": "hi", "voice": "not-a-real-voice"})
     assert response.status_code == 422 and response.json()["error"]["code"] == "tts_invalid_voice"
     assert provider.started == 0
 

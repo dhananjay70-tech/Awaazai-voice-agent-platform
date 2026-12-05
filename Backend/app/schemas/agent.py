@@ -24,6 +24,7 @@ class AgentBase(BaseModel):
     system_prompt: str = Field(min_length=1, max_length=10_000)
     language: str = Field(default="en", pattern=r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$", max_length=35)
     voice_config: VoiceConfig = Field(default_factory=VoiceConfig)
+    knowledge_strict: bool = True  # "Use only attached knowledge"
     is_active: bool = True
 
     @field_validator("name", "system_prompt")
@@ -36,7 +37,7 @@ class AgentBase(BaseModel):
 
 
 class AgentCreate(AgentBase):
-    pass
+    workspace_id: uuid.UUID | None = None  # default: the caller's personal workspace
 
 
 class AgentUpdate(BaseModel):
@@ -47,6 +48,7 @@ class AgentUpdate(BaseModel):
     system_prompt: str | None = Field(default=None, min_length=1, max_length=10_000)
     language: str | None = Field(default=None, pattern=r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$", max_length=35)
     voice_config: VoiceConfig | None = None
+    knowledge_strict: bool | None = None
     is_active: bool | None = None
 
     @field_validator("name", "system_prompt")
@@ -73,11 +75,13 @@ class AgentRead(BaseModel):
 
     id: uuid.UUID
     owner_id: uuid.UUID
+    workspace_id: uuid.UUID | None = None
     name: str
     description: str | None
     system_prompt: str
     language: str
     voice_config: VoiceConfig
+    knowledge_strict: bool
     is_active: bool
     created_at: datetime
     updated_at: datetime

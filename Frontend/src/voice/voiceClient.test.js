@@ -348,3 +348,97 @@ test('a send failure is reported as a lost connection instead of throwing', asyn
   assert.equal(ctx.client.state.error.code, 'connection_lost')
   assert.equal(ctx.capture.stops, 1)
 })
+
+test('with prepareSession the conversation is bound to its agent once, before the socket opens, and reused afterwards', async () => {
+  const ctx = setup()
+  const prepared = []
+  ctx.client.prepareSession = async (language) => {
+    prepared.push(language)
+    return 'agent-session-1'
+  }
+  ctx.client.sendText('hello', { language: 'english' })
+  assert.equal(FakeWebSocket.instances.length, 0, 'the socket is not opened until the session is prepared')
+  await tick()
+  assert.deepEqual(prepared, ['english'])
+  const ws = ctx.ws()
+  ws.open()
+  assert.deepEqual(ws.jsonSent[0], { type: 'config', language: 'english', session_id: 'agent-session-1' })
+
+  ws.receive({ type: 'ready', request_id: 'r', session_id: 'agent-session-1', language: 'english', sample_rate: null })
+  ws.receive({ type: 'done', request_id: 'r', session_id: 'agent-session-1', model: 'm', language: 'english', audio_complete: true, sentences: 0, audio_bytes: 0 })
+  ctx.client.sendText('and again', { language: 'english' })
+  await tick()
+  assert.deepEqual(prepared, ['english'], 'a continuing conversation does not create another session')
+  ctx.ws().open()
+  assert.equal(ctx.ws().jsonSent[0].session_id, 'agent-session-1')
+})
+
+test('a failed preparation ends the turn with a clear error and never opens a generic session', async () => {
+  const ctx = setup()
+  ctx.client.prepareSession = async () => {
+    throw new Error('The voice service could not prepare this agent.')
+  }
+  ctx.client.sendText('hello', { language: 'english' })
+  await tick()
+  assert.equal(FakeWebSocket.instances.length, 0)
+  assert.equal(ctx.client.state.error.code, 'session_failed')
+  assert.match(ctx.client.state.error.message, /could not prepare this agent/)
+  assert.equal(ctx.client.busy, false)
+})
+
+test('cancelling while the session is being prepared opens nothing', async () => {
+  const ctx = setup()
+  let release
+  ctx.client.prepareSession = () => new Promise((resolve) => { release = resolve })
+  ctx.client.sendText('hello', { language: 'english' })
+  ctx.client.cancel()
+  release('late-session')
+  await tick()
+  assert.equal(FakeWebSocket.instances.length, 0)
+  assert.equal(ctx.client.state.sessionId, null)
+})
+
+test('a new conversation prepares a fresh session', async () => {
+  const ctx = setup()
+  const ids = ['one', 'two']
+  ctx.client.prepareSession = async () => ids.shift()
+  ctx.client.sendText('hi', { language: 'english' })
+  await tick()
+  assert.equal(ctx.client.state.sessionId, 'one')
+  ctx.client.newConversation()
+  ctx.client.sendText('hi', { language: 'english' })
+  await tick()
+  ctx.ws().open()
+  assert.equal(ctx.ws().jsonSent[0].session_id, 'two')
+})
+
+test('a new conversation, and leaving the page, report the finished conversation exactly once each', async () => {
+  const ctx = setup()
+  const ended = []
+  ctx.client.prepareSession = async () => `sess-${ended.length + 1}`
+  ctx.client.endSession = (id) => { ended.push(id) }
+  ctx.client.sendText('hi', { language: 'english' })
+  await tick()
+  ctx.client.newConversation()
+  assert.deepEqual(ended, ['sess-1'])
+  ctx.client.newConversation() // nothing to end: no second report
+  assert.deepEqual(ended, ['sess-1'])
+  ctx.client.sendText('again', { language: 'english' })
+  await tick()
+  ctx.client.dispose()
+  assert.deepEqual(ended, ['sess-1', 'sess-2'])
+})
+
+test('a failing or rejecting endSession never breaks the client', async () => {
+  const ctx = setup()
+  ctx.client.prepareSession = async () => 'sess-1'
+  ctx.client.endSession = () => { throw new Error('boom') }
+  ctx.client.sendText('hi', { language: 'english' })
+  await tick()
+  ctx.client.newConversation()
+  ctx.client.prepareSession = async () => 'sess-2'
+  ctx.client.endSession = () => Promise.reject(new Error('rejected'))
+  ctx.client.sendText('hi', { language: 'english' })
+  await tick()
+  ctx.client.dispose()
+})

@@ -1,9 +1,12 @@
-import { Check, Info, Volume2 } from 'lucide-react'
-import { useId, useState } from 'react'
+import { Check, Info, Play, Volume2 } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { api } from '../../api/index.js'
+import { useResource } from '../../hooks/useResource.js'
 import { MAX_DESCRIPTION, MAX_NAME, MAX_SPEED, MIN_SPEED } from '../../utils/agentForm.js'
 import { loadFirstMessageDraft, MAX_FIRST_MESSAGE, saveFirstMessageDraft } from '../../utils/firstMessage.js'
 import { languageLabel, languageOptions, voiceLanguageFor } from '../../utils/languages.js'
 import Alert from '../ui/Alert.jsx'
+import Button from '../ui/Button.jsx'
 import Field, { Switch } from '../ui/Field.jsx'
 import ConfigPanel from './ConfigPanel.jsx'
 import PromptEditor from './PromptEditor.jsx'
@@ -46,17 +49,57 @@ function FirstMessage({ agentId }) {
   )
 }
 
-function VoiceSettings({ agent, form, errors, set }) {
+function VoiceSettings({ agent, form, errors, set, setField }) {
   const speedId = useId()
   const savedVoice = agent.voice_config
   const voiceMode = voiceLanguageFor(form.language)
+  const fetchCatalogue = useCallback((signal) => api.voiceAgent.voices({ signal }), [])
+  const catalogue = useResource(fetchCatalogue)
+  const [preview, setPreview] = useState(null) // { url, loading, error }
+  const objectUrl = useRef(null)
+  useEffect(() => () => objectUrl.current && URL.revokeObjectURL(objectUrl.current), [])
+
+  const catalogueOk = catalogue.data?.status === 'ok'
+  const catalogueProvider = catalogue.data?.provider ?? null
+  const selectedVoiceId = form.voiceId === 'default' ? '' : form.voiceId // 'default' means the provider default: stored as no voice_id
+  const voiceOptions = catalogueOk
+    ? (catalogue.data.voices ?? []).filter((voice) => !voiceMode || (voice.languages ?? []).includes(voiceMode) || voice.id === 'default')
+    : []
+  const currentVoiceMissing = selectedVoiceId && catalogueOk && !voiceOptions.some((voice) => voice.id === selectedVoiceId)
+  const previewTarget = voiceOptions.find((voice) => voice.id === (selectedVoiceId || 'default')) ?? voiceOptions.find((voice) => voice.id === 'default')
+
+  function chooseVoice(event) {
+    const voiceId = event.target.value
+    setField('voiceId', voiceId)
+    setField('voiceProvider', voiceId ? catalogueProvider ?? '' : '')
+  }
+
+  async function playPreview() {
+    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current)
+    setPreview({ url: null, loading: true, error: null })
+    try {
+      const blob = await api.voiceAgent.previewVoice({ voiceId: selectedVoiceId || 'default', language: voiceMode ?? 'english' })
+      const url = URL.createObjectURL(blob)
+      objectUrl.current = url
+      setPreview({ url, loading: false, error: null })
+    } catch (error) {
+      setPreview({ url: null, loading: false, error })
+    }
+  }
+
+  const savedVoiceName = savedVoice.voice_id
+    ? savedVoice.voice_id === 'default'
+      ? 'default voice'
+      : (catalogue.data?.voices ?? []).find((voice) => voice.id === savedVoice.voice_id)?.name ?? savedVoice.voice_id
+    : 'default voice'
+
   return (
     <ConfigPanel title="Voice and language" description="Language, voice and speaking speed." id="voice-settings">
       <div className="voice-current" aria-label="Current selection">
         <Volume2 size={18} aria-hidden="true" />
         <div>
           <strong>
-            {savedVoice.provider || 'Default provider'} · {savedVoice.voice_id || 'default voice'}
+            {savedVoice.provider || 'Default provider'} · {savedVoiceName}
           </strong>
           <small>
             Saved: {languageLabel(agent.language)} · speed {savedVoice.speed}
@@ -79,13 +122,38 @@ function VoiceSettings({ agent, form, errors, set }) {
         <code>{voiceMode ?? 'none (unsupported)'}</code>.
       </p>
 
-      <Alert tone="warning" title="Saved, but not yet applied">
-        The voice service does not read an agent’s voice settings yet, and the provider and voice ID are not checked against any provider.
-      </Alert>
-      <div className="form-grid">
-        <Field label="Voice provider (optional)" value={form.voiceProvider} onChange={set('voiceProvider')} error={errors.voiceProvider} autoComplete="off" />
-        <Field label="Voice ID (optional)" value={form.voiceId} onChange={set('voiceId')} error={errors.voiceId} autoComplete="off" />
-      </div>
+      {catalogueOk ? (
+        <Field
+          as="select"
+          label="Voice"
+          value={selectedVoiceId}
+          onChange={chooseVoice}
+          hint={catalogueProvider ? `Voices from ${catalogueProvider}${catalogue.data.model ? ` (${catalogue.data.model})` : ''}, filtered to ${voiceMode ?? 'this language'}.` : undefined}
+        >
+          <option value="">Provider default</option>
+          {voiceOptions
+            .filter((voice) => voice.id !== 'default')
+            .map((voice) => (
+              <option key={voice.id} value={voice.id}>
+                {voice.name ?? voice.id}
+                {voice.style ? ` · ${voice.style}` : ''}
+              </option>
+            ))}
+          {currentVoiceMissing && <option value={selectedVoiceId}>{selectedVoiceId} (not in the current catalogue)</option>}
+        </Field>
+      ) : (
+        <>
+          <p className="field-hint">
+            {catalogue.loading
+              ? 'Loading the voice catalogue…'
+              : 'The voice catalogue is unavailable, so the provider and voice ID are free-text fields; they are checked by the voice service when a call or test runs.'}
+          </p>
+          <div className="form-grid">
+            <Field label="Voice provider (optional)" value={form.voiceProvider} onChange={set('voiceProvider')} error={errors.voiceProvider} autoComplete="off" />
+            <Field label="Voice ID (optional)" value={form.voiceId} onChange={set('voiceId')} error={errors.voiceId} autoComplete="off" />
+          </div>
+        </>
+      )}
       <div className="field">
         <label className="field-label" htmlFor={speedId}>
           Speaking speed
@@ -114,10 +182,20 @@ function VoiceSettings({ agent, form, errors, set }) {
         )}
       </div>
       <div>
-        <button type="button" className="btn btn-sm" disabled title="No voice preview service exists yet">
+        <Button size="sm" icon={Play} loading={preview?.loading} disabled={preview?.loading || !voiceMode || catalogue.data?.status !== 'ok'} onClick={playPreview}>
           Preview voice
-        </button>
-        <p className="field-hint">Voice preview isn’t available: there is no preview service that returns playable audio.</p>
+        </Button>
+        <p className="field-hint">
+          {catalogue.data?.status === 'ok'
+            ? `Plays a short sample${previewTarget ? ` in ${previewTarget.name ?? previewTarget.id}` : ''} through the voice service.`
+            : 'Voice preview needs the voice catalogue, which is unavailable right now.'}
+        </p>
+        {preview?.error && (
+          <p className="field-error" role="alert">
+            {preview.error.message}
+          </p>
+        )}
+        {preview?.url && <audio controls autoPlay src={preview.url} aria-label="Voice preview" />}
       </div>
     </ConfigPanel>
   )
@@ -150,7 +228,7 @@ export default function AgentTab({ agent, form, errors, set, setField }) {
 
       <FirstMessage agentId={agent.id} />
 
-      <VoiceSettings agent={agent} form={form} errors={errors} set={set} />
+      <VoiceSettings agent={agent} form={form} errors={errors} set={set} setField={setField} />
     </div>
   )
 }
