@@ -7,9 +7,21 @@ export const MAX_RECORD_SECONDS = 100 // the server stops accepting audio after 
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
+/** True when the voice service address is this machine (ws:// or wss:// loopback). */
+export function isLoopbackVoiceUrl(urlString) {
+  try {
+    return LOOPBACK_HOSTS.has(new URL(urlString).hostname)
+  } catch {
+    return false
+  }
+}
+
 /**
- * VoiceAgent has no authentication yet, so this page may only talk to a service on this machine. Anything else is
- * refused here, whatever the environment variable says. Returns { ok, url } or { ok: false, reason }.
+ * The voice endpoint has no authentication of its own, so the rules are:
+ *  - wss:// anywhere: the deployed service (TLS protects the audio and the bearer token sent at session setup).
+ *    The service additionally refuses WebSocket connections whose Origin is not in its STT_ALLOWED_ORIGINS.
+ *  - ws:// only on loopback: an unencrypted socket must never leave this machine.
+ * Returns { ok, url } or { ok: false, reason }.
  */
 export function validateVoiceUrl(value) {
   let url
@@ -21,11 +33,11 @@ export function validateVoiceUrl(value) {
   if (url.protocol !== 'ws:' && url.protocol !== 'wss:') {
     return { ok: false, reason: 'The voice service URL must start with ws:// (or wss://).' }
   }
-  if (!LOOPBACK_HOSTS.has(url.hostname)) {
+  if (url.protocol === 'ws:' && !LOOPBACK_HOSTS.has(url.hostname)) {
     return {
       ok: false,
       reason:
-        'Refusing to connect: the voice service has no authentication yet, so this page only connects to localhost or 127.0.0.1.',
+        'Refusing to connect: an unencrypted ws:// voice URL is only allowed for a service on this machine (localhost or 127.0.0.1). For a deployed service use wss://.',
     }
   }
   return { ok: true, url: url.toString() }

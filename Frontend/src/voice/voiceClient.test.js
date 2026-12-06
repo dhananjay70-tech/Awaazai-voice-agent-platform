@@ -294,11 +294,11 @@ test('empty or oversized typed messages are rejected locally without connecting'
   assert.equal(FakeWebSocket.instances.length, 0)
 })
 
-test('a non-local service URL is refused before the microphone or the network is touched', async () => {
-  const ctx = setup({ url: 'wss://voice.example.com/voice/stream' })
+test('a remote unencrypted ws:// URL is refused before the microphone or the network is touched', async () => {
+  const ctx = setup({ url: 'ws://voice.example.com/voice/stream' })
   await ctx.client.start({ language: 'hinglish' })
   assert.equal(ctx.client.state.error.code, 'unsafe_url')
-  assert.match(ctx.client.state.error.message, /no authentication/i)
+  assert.match(ctx.client.state.error.message, /unencrypted|wss/)
   assert.equal(ctx.capture.started, 0)
   assert.equal(FakeWebSocket.instances.length, 0)
 })

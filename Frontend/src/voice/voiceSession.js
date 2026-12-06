@@ -30,7 +30,13 @@ export async function createAgentSession({ wsUrl, agent, voiceLanguage, token, f
       }),
     })
   } catch {
-    throw new Error('Could not reach the voice service to prepare this agent. Check that VoiceAgent is running.')
+    let host = 'the voice service'
+    try {
+      host = new URL(wsUrl).host // identifies WHICH service failed; a hostname is not a secret
+    } catch {
+      // keep the generic wording
+    }
+    throw new Error(`Could not reach the voice service (${host}) to prepare this agent. Check that VoiceAgent is running and that VITE_VOICE_AGENT_WS_URL points at it.`)
   }
   let body = null
   try {

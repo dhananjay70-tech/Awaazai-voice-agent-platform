@@ -5,6 +5,7 @@ import {
   buildTextMessage,
   DEFAULT_VOICE_URL,
   END_MESSAGE,
+  isLoopbackVoiceUrl,
   LANGUAGES,
   MAX_RECORD_SECONDS,
   parseServerEvent,
@@ -22,12 +23,22 @@ test('loopback hosts are accepted', () => {
   }
 })
 
-test('any non-loopback host is refused, because the endpoint has no authentication', () => {
-  for (const url of ['ws://example.com/voice/stream', 'wss://api.awaazai.com/voice/stream', 'ws://192.168.1.20:8001/voice/stream', 'ws://0.0.0.0:8001/voice/stream', 'ws://localhost.evil.com/voice/stream', 'ws://127.0.0.1.evil.com/voice/stream']) {
+test('a deployed wss:// service is accepted (production), a plain ws:// remote host is not', () => {
+  for (const url of ['wss://voice.example.com/voice/stream', 'wss://api.awaazai.com/voice/stream', 'wss://localhost.evil.com/voice/stream']) {
+    assert.equal(validateVoiceUrl(url).ok, true, url)
+  }
+  for (const url of ['ws://example.com/voice/stream', 'ws://192.168.1.20:8001/voice/stream', 'ws://0.0.0.0:8001/voice/stream', 'ws://127.0.0.1.evil.com/voice/stream']) {
     const result = validateVoiceUrl(url)
     assert.equal(result.ok, false, url)
-    assert.match(result.reason, /localhost|127\.0\.0\.1/)
+    assert.match(result.reason, /unencrypted|wss/)
   }
+})
+
+test('isLoopbackVoiceUrl tells local from deployed addresses', () => {
+  assert.equal(isLoopbackVoiceUrl('ws://127.0.0.1:8001/voice/stream'), true)
+  assert.equal(isLoopbackVoiceUrl('wss://localhost:8443/voice/stream'), true)
+  assert.equal(isLoopbackVoiceUrl('wss://voice.example.com/voice/stream'), false)
+  assert.equal(isLoopbackVoiceUrl('not a url'), false)
 })
 
 test('malformed URLs and non-WebSocket schemes are refused', () => {

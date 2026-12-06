@@ -19,6 +19,13 @@ const json = (status, body) => ({ ok: status >= 200 && status < 300, status, jso
 test('the voice service address is derived from the websocket address', () => {
   assert.equal(voiceHttpOrigin(WS_URL), 'http://127.0.0.1:8001')
   assert.equal(voiceHttpOrigin('wss://localhost:9000/voice/stream'), 'https://localhost:9000')
+  assert.equal(voiceHttpOrigin('wss://voice.example.com/voice/stream'), 'https://voice.example.com')
+})
+
+test('a deployed wss:// service gets its session over https', async () => {
+  const fetch = fakeFetch(() => json(200, { session_id: 'sess-1' }))
+  await createAgentSession({ wsUrl: 'wss://voice.example.com/voice/stream', agent: AGENT, voiceLanguage: 'english', token: 'tok', fetchImpl: fetch.impl })
+  assert.equal(fetch.calls[0].url, 'https://voice.example.com/voice/session')
 })
 
 test('the session is created with the agent, its prompt and the user token, and the session id is returned', async () => {
@@ -29,7 +36,7 @@ test('the session is created with the agent, its prompt and the user token, and 
   assert.equal(url, 'http://127.0.0.1:8001/voice/session')
   assert.equal(init.method, 'POST')
   assert.equal(init.headers.Authorization, 'Bearer tok-1')
-  assert.deepEqual(JSON.parse(init.body), { agent_id: 'agent-1', system_prompt: 'You are Acme support.', language: 'english' })
+  assert.deepEqual(JSON.parse(init.body), { agent_id: 'agent-1', system_prompt: 'You are Acme support.', language: 'english', voice: null })
 })
 
 test('without a token the session is still created, just without Authorization', async () => {
@@ -57,7 +64,7 @@ test('an unreachable voice service gives a clear error that does not leak the to
   })
   await assert.rejects(
     createAgentSession({ wsUrl: WS_URL, agent: AGENT, voiceLanguage: 'english', token: 'SECRET-TOKEN', fetchImpl: fetch.impl }),
-    (error) => /Check that VoiceAgent is running/.test(error.message) && !error.message.includes('SECRET-TOKEN'),
+    (error) => /Check that VoiceAgent is running/.test(error.message) && error.message.includes('127.0.0.1:8001') && !error.message.includes('SECRET-TOKEN'),
   )
 })
 
