@@ -4,7 +4,7 @@ import { agentsApi } from './agents.js'
 import { agentTestsApi } from './agentTests.js'
 import { analyticsApi } from './analytics.js'
 import { conversationsApi } from './conversations.js'
-import { createClient, DEFAULT_API_BASE_URL } from './client.js'
+import { createClient, resolveApiBaseUrl } from './client.js'
 import { integrationsApi } from './integrations.js'
 import { knowledgeApi } from './knowledge.js'
 import { toolsApi } from './tools.js'
@@ -14,7 +14,9 @@ import { workspacesApi } from './workspaces.js'
 import { telephonyApi } from './telephony.js'
 import { voiceAgentApi } from './voiceAgent.js'
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL
+// VITE_API_URL is the documented variable (a bare origin like https://api.example.com works: /api/v1 is appended).
+// VITE_API_BASE_URL is still accepted for backwards compatibility.
+export const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL)
 
 export const client = createClient({
   baseUrl: API_BASE_URL,

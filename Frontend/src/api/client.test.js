@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ApiError, createClient, fieldErrorsFrom, parseErrorResponse } from './client.js'
+import { ApiError, createClient, fieldErrorsFrom, parseErrorResponse, resolveApiBaseUrl } from './client.js'
 
 function fakeFetch(responses) {
   const calls = []
@@ -132,4 +132,21 @@ test('put sends the PUT method and no body when none is given', async () => {
 test('fieldErrorsFrom ignores errors without field details', () => {
   assert.deepEqual(fieldErrorsFrom(new Error('x')), {})
   assert.deepEqual(fieldErrorsFrom(new ApiError({ status: 422, code: 'c', message: 'm', details: { foo: 1 } })), {})
+})
+
+test('resolveApiBaseUrl appends /api/v1 exactly once for any configured value', () => {
+  assert.equal(resolveApiBaseUrl('https://api.example.com'), 'https://api.example.com/api/v1')
+  assert.equal(resolveApiBaseUrl('https://api.example.com/'), 'https://api.example.com/api/v1')
+  assert.equal(resolveApiBaseUrl('https://api.example.com/api/v1'), 'https://api.example.com/api/v1')
+  assert.equal(resolveApiBaseUrl('https://api.example.com/api/v1/'), 'https://api.example.com/api/v1')
+  assert.equal(resolveApiBaseUrl('http://127.0.0.1:8000/api/v1'), 'http://127.0.0.1:8000/api/v1')
+  assert.equal(resolveApiBaseUrl(''), 'http://127.0.0.1:8000/api/v1') // development fallback
+  assert.equal(resolveApiBaseUrl(undefined), 'http://127.0.0.1:8000/api/v1')
+})
+
+test('the configured base URL is what requests are actually sent to', async () => {
+  const fetch = fakeFetch({ body: { ok: true } })
+  const client = createClient({ baseUrl: resolveApiBaseUrl('https://awaazai-voice-agent-platform.onrender.com'), fetchImpl: fetch.impl })
+  await client.post('/auth/register', { email: 'a@b.co', password: 'secret123' }, { auth: false })
+  assert.equal(fetch.calls[0].url, 'https://awaazai-voice-agent-platform.onrender.com/api/v1/auth/register')
 })

@@ -4,6 +4,21 @@
 
 export const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8000/api/v1'
 
+const API_PREFIX = '/api/v1'
+
+/**
+ * Normalise the configured API base URL: no trailing slash, and exactly one /api/v1 prefix.
+ * Accepts a bare origin (https://api.example.com) or a full base that already ends in /api/v1;
+ * anything else gets the prefix appended so endpoint paths never miss or duplicate it.
+ */
+export function resolveApiBaseUrl(value) {
+  let url = String(value || DEFAULT_API_BASE_URL).trim().replace(/\/+$/, '')
+  if (!url) url = DEFAULT_API_BASE_URL
+  if (url.endsWith(API_PREFIX)) return url
+  if (url.includes(API_PREFIX + '/')) return url.slice(0, url.indexOf(API_PREFIX) + API_PREFIX.length) // strip anything after the prefix (e.g. a stray path)
+  return `${url}${API_PREFIX}`
+}
+
 export class ApiError extends Error {
   constructor({ status, code, message, details = null, requestId = null }) {
     super(message)
