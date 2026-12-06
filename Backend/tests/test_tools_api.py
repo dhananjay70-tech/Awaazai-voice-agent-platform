@@ -24,6 +24,8 @@ DNS = {
     "api.example.com": ["93.184.216.34"],
     "other.example.com": ["93.184.216.35"],
     "api.github.com": ["140.82.112.5"],
+    "acme.zendesk.com": ["216.198.0.1"],
+    "api.hubapi.com": ["104.18.34.1"],
     "internal.example.com": ["10.1.2.3"],
     "loopback.example.com": ["127.0.0.1"],
     "metadata.example.com": ["169.254.169.254"],
@@ -696,3 +698,83 @@ def test_integration_tool_definitions_are_validated(tc, alice):
     assert github_tool(tc, alice, "delete_repo").status_code == 422
     assert github_tool(tc, alice, "list_issues", config={"provider": "github", "action": "list_issues", "repo": "../../etc"}).status_code == 422
     assert github_tool(tc, alice, "list_issues", config={"provider": "slack", "action": "post"}).status_code == 422
+
+
+# ------------------------------------------------------------------ integrations (Zendesk, HubSpot)
+
+ZENDESK_CREDS = {"subdomain": "acme", "email": "agent@acme.com", "api_token": "zd-test-token"}
+HUBSPOT_CREDS = {"access_token": "hs-test-token"}
+
+
+def test_catalog_lists_all_business_integrations(tc, alice):
+    providers = {p["provider"]: p for p in tc.get(f"{API}/tools/catalog", headers=alice).json()["integrations"]}
+    assert {"github", "zendesk", "hubspot"} <= set(providers)
+    assert providers["zendesk"]["needs_repo"] is False
+    assert {a["name"] for a in providers["hubspot"]["actions"]} == {"search_contacts", "create_contact"}
+
+
+def test_zendesk_connects_only_after_validation_and_never_leaks_the_token(tc, alice, net):
+    def handler(request):
+        assert request.headers["host"] == "acme.zendesk.com"
+        auth = request.headers.get("authorization", "")
+        import base64
+        expected = "Basic " + base64.b64encode(b"agent@acme.com/token:zd-test-token").decode()
+        if auth != expected:
+            return httpx.Response(401, json={"error": "Couldn't authenticate"})
+        if request.url.path == "/api/v2/users/me.json":
+            return httpx.Response(200, json={"user": {"email": "agent@acme.com"}})
+        if request.url.path == "/api/v2/users/search.json":
+            return httpx.Response(200, json={"users": [{"id": 5, "name": "Ada", "email": "ada@example.com"}]})
+        return httpx.Response(404, json={})
+    net.handler = handler
+
+    bad = tc.put(f"{API}/tools/integrations/zendesk", headers=alice, json={"credentials": {**ZENDESK_CREDS, "api_token": "wrong"}})
+    assert bad.status_code == 422
+    good = tc.put(f"{API}/tools/integrations/zendesk", headers=alice, json={"credentials": ZENDESK_CREDS})
+    assert good.status_code == 200 and good.json()["account_label"] == "agent@acme.com"
+    assert "zd-test-token" not in good.text
+
+    # a bad subdomain never reaches the network
+    before = len(net.requests)
+    assert tc.put(f"{API}/tools/integrations/zendesk", headers=alice,
+                  json={"credentials": {**ZENDESK_CREDS, "subdomain": "evil.com/x"}}).status_code == 422
+    assert len(net.requests) == before
+
+    tool = tc.post(f"{API}/tools", headers=alice, json={
+        "name": "zendesk_lookup", "description": "Look up a Zendesk customer.", "type": "integration",
+        "config": {"provider": "zendesk", "action": "lookup_user"}}).json()
+    agent = make_agent(tc, alice)
+    tc.put(f"{API}/agents/{agent}/tools/{tool['id']}", headers=alice)
+    result = call(tc, alice, agent, "zendesk_lookup", {"query": "ada@example.com"}).json()
+    assert result["status"] == "success" and "ada@example.com" in result["content"]
+
+
+def test_hubspot_connects_and_searches_contacts(tc, alice, net):
+    def handler(request):
+        assert request.headers["host"] == "api.hubapi.com"
+        assert request.headers["authorization"] == "Bearer hs-test-token"
+        if request.url.path == "/account-info/v3/details":
+            return httpx.Response(200, json={"portalId": 12345})
+        if request.url.path == "/crm/v3/objects/contacts/search":
+            return httpx.Response(200, json={"results": [{"properties": {"firstname": "Ada", "lastname": "L", "email": "ada@example.com"}}]})
+        return httpx.Response(404, json={})
+    net.handler = handler
+
+    connected = tc.put(f"{API}/tools/integrations/hubspot", headers=alice, json={"credentials": HUBSPOT_CREDS})
+    assert connected.status_code == 200 and connected.json()["account_label"] == "12345"
+
+    tool = tc.post(f"{API}/tools", headers=alice, json={
+        "name": "hubspot_search", "description": "Search HubSpot contacts.", "type": "integration",
+        "config": {"provider": "hubspot", "action": "search_contacts"}}).json()
+    agent = make_agent(tc, alice)
+    tc.put(f"{API}/agents/{agent}/tools/{tool['id']}", headers=alice)
+    result = call(tc, alice, agent, "hubspot_search", {"query": "ada@example.com"}).json()
+    assert result["status"] == "success" and "ada@example.com" in result["content"]
+
+    # creating a contact is consequential: confirmation is always required
+    create = tc.post(f"{API}/tools", headers=alice, json={
+        "name": "hubspot_create", "description": "Create a HubSpot contact.", "type": "integration",
+        "config": {"provider": "hubspot", "action": "create_contact"}, "requires_confirmation": False}).json()
+    tc.put(f"{API}/agents/{agent}/tools/{create['id']}", headers=alice)
+    first = call(tc, alice, agent, "hubspot_create", {"email": "new@example.com"}).json()
+    assert first["status"] == "confirmation_required"

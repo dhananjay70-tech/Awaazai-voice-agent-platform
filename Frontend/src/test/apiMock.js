@@ -34,6 +34,7 @@ export function createApiModule(actual) {
       tools: { catalog: vi.fn(), list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), enable: vi.fn(), disable: vi.fn(), validate: vi.fn(), test: vi.fn(), executions: vi.fn(), connect: vi.fn(), revalidate: vi.fn(), disconnect: vi.fn(), attach: vi.fn(), detach: vi.fn() },
       workflows: { catalog: vi.fn(), list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), enable: vi.fn(), disable: vi.fn(), duplicate: vi.fn(), validate: vi.fn(), run: vi.fn(), executions: vi.fn(), execution: vi.fn(), cancel: vi.fn() },
       voiceAgent: { status: vi.fn(), llmStatus: vi.fn(), voices: vi.fn(), previewVoice: vi.fn() },
+      integrations: { catalog: vi.fn(), connect: vi.fn(), revalidate: vi.fn(), disconnect: vi.fn() },
     },
   }
 }

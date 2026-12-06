@@ -9,7 +9,7 @@ vi.mock('../api/index.js', async (importOriginal) => (await import('./apiMock.js
 beforeEach(resetApi)
 
 const COMING_SOON_PAGES = [
-  ['/integrations', 'Most integrations are not available yet'],
+  ['/integrations', 'Some integrations are planned, not available'],
   ['/deployment', 'Nothing can be deployed yet'],
 ]
 
@@ -25,13 +25,10 @@ describe('features without a backend', () => {
   })
 
   it('never shows a Connected badge or made-up numbers', async () => {
-    for (const path of ['/integrations']) {
-      const { unmount } = renderApp(path)
-      await screen.findByRole('heading', { level: 1 })
-      expect(await screen.findByText(/available yet/)).toBeTruthy()
-      expect(screen.queryByText(/^Connected$/)).toBeNull()
-      unmount()
-    }
+    const { unmount } = renderApp('/deployment')
+    await screen.findByText('Nothing can be deployed yet')
+    expect(screen.queryByText(/^Connected$/)).toBeNull()
+    unmount()
   })
 
   it('the knowledge page lists the real agents and its search filters them', async () => {
@@ -45,20 +42,32 @@ describe('features without a backend', () => {
     expect(within(screen.getByRole('list', { name: 'Agents' })).getAllByRole('listitem')).toHaveLength(1)
   })
 
-  it('integration search and category filter change the planned cards, and the real integration is listed separately', async () => {
+  it('integration cards show real statuses and search and category filters work', async () => {
     const user = userEvent.setup()
     renderApp('/integrations')
-    const github = await screen.findByRole('article', { name: 'GitHub' }) // from the real catalog, with its real status
+    const openai = await screen.findByRole('article', { name: 'OpenAI' })
+    expect(within(openai).getByText('Not connected')).toBeTruthy()
+    expect(within(openai).getByRole('button', { name: 'Connect' })).toBeTruthy()
+    const deepgram = screen.getByRole('article', { name: 'Deepgram' })
+    expect(within(deepgram).getByText(/Connected · acct-1/)).toBeTruthy()
+    expect(within(deepgram).getByRole('button', { name: /Test connection/ })).toBeTruthy()
+    expect(within(deepgram).getByRole('button', { name: /Disconnect/ })).toBeTruthy()
+    const github = screen.getByRole('article', { name: 'GitHub' })
     expect(within(github).getByText('Not connected')).toBeTruthy()
-    expect(within(github).getByRole('link', { name: 'Set up in Tools' }).getAttribute('href')).toBe('/tools')
-    const planned = () => screen.getAllByRole('article').filter((card) => card.getAttribute('aria-label') !== 'GitHub')
-    expect(planned()).toHaveLength(5)
+    const telephony = screen.getByRole('article', { name: 'Telephony and messaging' })
+    expect(within(telephony).getByText('No provider connected')).toBeTruthy()
+    const custom = screen.getByRole('article', { name: 'Webhooks and custom APIs' })
+    expect(within(custom).getByText('0 API tools configured')).toBeTruthy()
+    const calendar = screen.getByRole('article', { name: 'Google Calendar' })
+    expect(within(calendar).getByText('Not available')).toBeTruthy()
     const categories = within(screen.getByRole('combobox', { name: 'Filter by category' })).getAllByRole('option').map((option) => option.textContent)
-    expect(categories).toEqual(['All categories', 'AI and model providers', 'Communication', 'Business applications', 'Custom APIs'])
+    expect(categories).toEqual(['All categories', 'AI and model providers', 'Speech providers', 'Communication', 'Business applications', 'Custom APIs'])
     await user.selectOptions(screen.getByRole('combobox', { name: 'Filter by category' }), 'AI and model providers')
-    expect(planned()).toHaveLength(2)
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Filter by category' }), 'Custom APIs')
-    expect(planned().map((card) => card.getAttribute('aria-label'))).toEqual(['Webhooks and custom APIs'])
+    expect(screen.getAllByRole('article').map((card) => card.getAttribute('aria-label'))).toEqual(['OpenAI'])
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Filter by category' }), 'Speech providers')
+    expect(screen.getAllByRole('article').map((card) => card.getAttribute('aria-label'))).toEqual(['Deepgram'])
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Filter by category' }), 'Business applications')
+    expect(screen.getAllByRole('article').map((card) => card.getAttribute('aria-label')).sort()).toEqual(['GitHub', 'Google Calendar', 'SMS and messaging', 'Salesforce'])
     await user.selectOptions(screen.getByRole('combobox', { name: 'Filter by category' }), 'All')
     await user.type(screen.getByRole('searchbox', { name: 'Search integrations' }), 'zzz')
     expect(screen.getByText('No integrations match')).toBeTruthy()

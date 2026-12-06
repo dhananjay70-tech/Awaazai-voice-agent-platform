@@ -25,6 +25,7 @@ from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from app import session_providers
 from app.chat_service import ChatService
 from app.config import Settings
 from app.errors import AppError, SttNotConfiguredError, SttProviderError
@@ -63,8 +64,10 @@ class _Call:
 
 
 class TelephonySessions:
-    def __init__(self, settings: Settings, chat: ChatService, stt: SttStreamService, tts: TtsService, backend: TelephonyBackend, clock=time.monotonic) -> None:
+    def __init__(self, settings: Settings, chat: ChatService, stt: SttStreamService, tts: TtsService, backend: TelephonyBackend,
+                 clock=time.monotonic, integrations=None) -> None:
         self._s, self._chat, self._stt, self._tts, self._backend, self._clock = settings, chat, stt, tts, backend, clock
+        self._integrations = integrations  # RuntimeIntegrationsClient | None: the caller's own provider keys
         self._active = 0
 
     @property
@@ -148,9 +151,14 @@ class TelephonySessions:
             self._chat.call_events.session_started(c.session_id, session)
         if self._chat.history is not None:
             self._chat.history.session_started(c.session_id, c.user_token, c.agent_id)  # the call appears in Conversations
-        if not self._stt.configured:
+        if self._integrations is not None and c.user_token:
+            overrides = await self._integrations.overrides(c.user_token)  # the number owner's own provider keys
+            if overrides:
+                session.provider_overrides = overrides
+        provider = session_providers.stt_for(session, self._stt.provider, self._s)
+        if provider is None:
             raise SttNotConfiguredError()
-        return await self._stt.provider.open(language=c.language, audio=AudioFormat("linear16", call.proto.SAMPLE_RATE, 1))
+        return await provider.open(language=c.language, audio=AudioFormat("linear16", call.proto.SAMPLE_RATE, 1))
 
     async def _pump(self, call: _Call, stt_session) -> None:
         reader = asyncio.create_task(self._read_audio(call, stt_session), name="phone-audio-in")
@@ -263,8 +271,12 @@ class TelephonySessions:
     async def _speak(self, call: _Call, sentence: str) -> None:
         c = call.claim
         voice = c.voice if c.voice and c.voice in self._s.tts_allowed_voices else None
+        session = self._chat._store.get(c.session_id)
+        provider = session_providers.tts_for(session, self._tts.provider, self._s)
+        if provider is None:
+            return  # no TTS for this call at all: skip speech rather than fail the call
         try:
-            audio = self._tts.prepare_telephony(text=sentence, language=c.language, voice=voice)
+            audio = self._tts.prepare_for(provider, text=sentence, language=c.language, voice=voice, telephony=True)
             async for chunk in audio:
                 for i in range(0, len(chunk), call.proto.MAX_PAYLOAD_BYTES):
                     piece = chunk[i:i + call.proto.MAX_PAYLOAD_BYTES]

@@ -5,6 +5,7 @@ import { agentTestsApi } from './agentTests.js'
 import { analyticsApi } from './analytics.js'
 import { conversationsApi } from './conversations.js'
 import { createClient, DEFAULT_API_BASE_URL } from './client.js'
+import { integrationsApi } from './integrations.js'
 import { knowledgeApi } from './knowledge.js'
 import { toolsApi } from './tools.js'
 import { workflowsApi } from './workflows.js'
@@ -29,6 +30,7 @@ export const api = {
   analytics: analyticsApi(client),
   conversations: conversationsApi(client),
   knowledge: knowledgeApi(client),
+  integrations: integrationsApi(client),
   tools: toolsApi(client),
   workflows: workflowsApi(client),
   voiceAgent: voiceAgentApi(client),

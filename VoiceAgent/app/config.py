@@ -169,6 +169,10 @@ class Settings(BaseSettings):
     # --- Telephony (Plivo phone calls; the Backend owns numbers, agents and call records) ---
     # Must equal the Backend's TELEPHONY_INTERNAL_SECRET (32+ characters). Unset = phone calls are refused. Needs BACKEND_BASE_URL above.
     telephony_internal_secret: SecretStr | None = None
+    # Must equal the Backend's INTEGRATIONS_INTERNAL_SECRET (32+ characters). With it, a session whose user connected
+    # their own LLM/STT/TTS keys in the dashboard has those providers used for that session instead of the deployment's.
+    # Unset = every session uses the deployment-configured providers, exactly as before.
+    integrations_internal_secret: SecretStr | None = None
     telephony_max_concurrent_calls: int = Field(default=10, ge=1, le=500)  # whole service; calls beyond it are turned away
     telephony_start_timeout_seconds: float = Field(default=10.0, gt=0, le=60)  # Plivo must send its start event this fast
 
@@ -199,13 +203,14 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("telephony_internal_secret", mode="before")
+    @field_validator("telephony_internal_secret", "integrations_internal_secret", mode="before")
     @classmethod
-    def validate_telephony_secret(cls, value):
+    def validate_internal_secret(cls, value, info):
+        name = info.field_name.upper()
         if value is None or (isinstance(value, str) and not value.strip()):
             return None
         if len(str(value).strip()) < 32:
-            raise ValueError("TELEPHONY_INTERNAL_SECRET must be at least 32 characters")
+            raise ValueError(f"{name} must be at least 32 characters")
         return str(value).strip()
 
     @field_validator("backend_base_url", mode="before")

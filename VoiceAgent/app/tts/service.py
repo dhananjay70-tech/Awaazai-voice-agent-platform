@@ -54,6 +54,11 @@ class TtsService:
         return self._provider.content_type
 
     @property
+    def provider(self) -> TTSProvider | None:
+        """The configured provider, for services that compose TTS with a per-session override."""
+        return self._provider
+
+    @property
     def send_timeout(self) -> float:
         return self._s.tts_send_timeout_seconds
 
@@ -70,15 +75,19 @@ class TtsService:
         """Validate eagerly (so errors are plain JSON responses) and return the not-yet-started audio generator."""
         if self._provider is None:
             raise TtsNotConfiguredError()
+        return self.prepare_for(self._provider, text=text, language=language, voice=voice, telephony=telephony)
+
+    def prepare_for(self, provider: TTSProvider, *, text: str, language: str, voice: str | None, telephony: bool = False) -> AsyncIterator[bytes]:
+        """Like prepare(), but synthesizes with the given provider (a session's own configured TTS)."""
         if len(text) > self._s.tts_max_text_chars:
             raise TtsTextTooLongError(f"The text may be at most {self._s.tts_max_text_chars} characters.")
         if voice is None or voice == DEFAULT_VOICE_NAME:
-            voice = self._provider.default_voice_for(language)
-        elif voice not in self._s.tts_allowed_voices:
-            raise TtsInvalidVoiceError()
-        if telephony and not hasattr(self._provider, "stream_telephony"):
+            voice = provider.default_voice_for(language)
+        elif provider is self._provider and voice not in self._s.tts_allowed_voices:
+            raise TtsInvalidVoiceError()  # the deployment provider's documented list; an override provider validates its own voices
+        if telephony and not hasattr(provider, "stream_telephony"):
             raise TtsNotConfiguredError()  # this provider has no phone-quality output
-        return self._stream(self._provider, text, language, voice, telephony)
+        return self._stream(provider, text, language, voice, telephony)
 
     async def _stream(self, provider: TTSProvider, text: str, language: str, voice: str, telephony: bool = False) -> AsyncIterator[bytes]:
         started = self._clock()

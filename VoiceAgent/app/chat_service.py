@@ -42,8 +42,10 @@ class ChatService:
         clock: Callable[[], float] = time.monotonic,  # monotonic: immune to wall-clock changes; injectable for tests
         knowledge: KnowledgeClient | None = None,  # RAG; None = answers are not grounded in a knowledge base
         tools: ToolsClient | None = None,  # None = agents cannot call tools
+        provider_factory: Callable[[dict], LLMProvider | None] | None = None,  # builds a session's own LLM from its stored override
     ) -> None:
         self._provider = provider  # None when no API key is configured
+        self._provider_factory = provider_factory
         self._knowledge = knowledge
         self._tools = tools
         self.call_events = None  # set by main: reports call started / ended to the Backend's workflows
@@ -74,6 +76,19 @@ class ChatService:
     @property
     def model(self) -> str | None:
         return self._provider.model if self._provider else None
+
+    def provider_for(self, session: Session) -> LLMProvider | None:
+        """The LLM this session answers with: the user's own configured provider when the Backend supplied an
+        override for it, otherwise the deployment-configured provider (which may itself be None)."""
+        spec = (session.provider_overrides or {}).get("llm")
+        if not spec:
+            return self._provider
+        if session.runtime_llm is None:
+            built = self._provider_factory(spec) if self._provider_factory else None
+            session.runtime_llm = built if built is not None else False  # False = tried and failed: do not retry every turn
+            if built is not None:
+                session.runtime_providers.append(built)
+        return session.runtime_llm or None
 
     @property
     def stream_send_timeout(self) -> float:
@@ -189,7 +204,7 @@ class ChatService:
         """
         session.last_tools = {"enabled": False}
         pending, session.pending_tool = session.pending_tool, None  # a pending confirmation lives for exactly one user message
-        provider = self._provider
+        provider = self.provider_for(session)
         if (self._tools is None or not self._tools.configured or not session.agent_id or not session.knowledge_token
                 or not getattr(provider, "supports_tools", False)):
             return None
@@ -283,10 +298,10 @@ class ChatService:
     async def chat(
         self, *, message: str, session_id: str, language: str, agent_prompt: str | None = None
     ) -> str:
-        if self._provider is None:
-            raise LLMNotConfiguredError()  # checked first: no session is created for a request we cannot serve
-
         async with self._store.locked(session_id, self._lock_timeout) as session:
+            provider = self.provider_for(session)
+            if provider is None:
+                raise LLMNotConfiguredError()  # no deployment provider and no usable override for this session
             prompt_to_use = agent_prompt or session.system_prompt
             knowledge = await self._retrieve_knowledge(session, message)  # before taking a Gemini slot
             messages = [*session.messages(), ChatMessage("user", message)]
@@ -297,7 +312,7 @@ class ChatService:
             try:
                 async with self.limiter.slot():
                     started = self._clock()
-                    reply = await self._provider.generate(system_instruction=system_instruction, messages=messages)
+                    reply = await provider.generate(system_instruction=system_instruction, messages=messages)
                     latency_ms = (self._clock() - started) * 1000
             except Exception as exc:
                 self._history_failed(session_id, getattr(exc, "code", "internal_error"))
@@ -328,9 +343,6 @@ class ChatService:
         The assistant reply is added to the session history only after the provider stream finished successfully:
         a failed, timed-out or cancelled generation leaves the history exactly as it was.
         """
-        if self._provider is None:
-            raise LLMNotConfiguredError()
-
         loop = asyncio.get_running_loop()
         started = self._clock()  # request start (monotonic)
         outcome, error_code = "cancelled", None  # stays "cancelled" if we are closed/cancelled before finishing
@@ -339,6 +351,9 @@ class ChatService:
         chunks = 0
         try:
             async with self._store.locked(session_id, self._lock_timeout) as session:
+                provider = self.provider_for(session)
+                if provider is None:
+                    raise LLMNotConfiguredError()
                 knowledge = await self._retrieve_knowledge(session, message)  # before taking a Gemini slot
                 prompt_to_use = agent_prompt or session.system_prompt
                 messages = [*session.messages(), ChatMessage("user", message)]
@@ -348,7 +363,7 @@ class ChatService:
                 async with self.limiter.slot():
                     queue_ms = (self._clock() - started) * 1000
                     deadline = loop.time() + self._stream_timeout
-                    source = self._provider.stream(
+                    source = provider.stream(
                         system_instruction=build_system_instruction(language, agent_prompt=prompt_to_use, knowledge=knowledge, tools=phase),
                         messages=messages,
                     )
@@ -371,7 +386,7 @@ class ChatService:
                                     continue  # leading blank chunks carry nothing worth starting a response for
                                 text = text.lstrip()
                                 ttft_ms = (self._clock() - started) * 1000
-                                yield StartEvent(session_id, self._provider.model, request_id)
+                                yield StartEvent(session_id, provider.model, request_id)
                             parts.append(text)
                             chunks += 1
                             yield TokenEvent(text)
@@ -383,7 +398,7 @@ class ChatService:
                         self._history_assistant(session_id, turn_no, reply_text, session)  # once per turn: tokens and `done` never re-save it
                         total_ms = (self._clock() - started) * 1000
                         outcome = "completed"
-                        yield DoneEvent(session_id, self._provider.model, round(ttft_ms, 1), round(total_ms, 1), chunks)
+                        yield DoneEvent(session_id, provider.model, round(ttft_ms, 1), round(total_ms, 1), chunks)
                     finally:
                         await self._close_source(source)
         except LLMTimeoutError as exc:

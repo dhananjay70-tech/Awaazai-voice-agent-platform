@@ -44,6 +44,7 @@ from app.errors import (
     TtsNotConfiguredError,
 )
 from app.limits import GenerationLimiter
+from app import session_providers
 from app.schemas import MAX_MESSAGE_CHARS
 from app.streaming import DoneEvent, TokenEvent
 from app.stt.base import AudioFormat, STTSession
@@ -118,8 +119,10 @@ class VoiceStreamService:
         chat: ChatService,
         tts: TtsService,
         clock: Callable[[], float] = time.monotonic,
+        integrations=None,  # RuntimeIntegrationsClient | None: per-user provider overrides from the Backend
     ) -> None:
         self._s, self._stt, self._chat, self._tts, self._clock = settings, stt, chat, tts, clock
+        self._integrations = integrations
         # Turns are long-lived: when full, fail immediately (the client retries) instead of queueing.
         self.limiter = GenerationLimiter(settings.voice_max_concurrent_turns, 0.0, VoiceCapacityError)
 
@@ -178,6 +181,18 @@ class VoiceStreamService:
             ),
         }
 
+    async def attach_runtime_overrides(self, session_id: str, user_token: str | None) -> None:
+        """Fetch the signed-in user's own LLM/STT/TTS provider config from the Backend and pin it to the session.
+        Best effort: any failure leaves the deployment-configured providers in place."""
+        if self._integrations is None or not user_token:
+            return
+        session = self._chat._store.get(session_id)
+        if session is None:
+            return
+        overrides = await self._integrations.overrides(user_token)
+        if overrides:
+            session.provider_overrides = overrides
+
     def end_session(self, session_id: str) -> bool:
         """The client ended this conversation: report "call ended" (in the background) and forget the session."""
         return self._chat._store.end_session(session_id) is not None  # the store's on_end hook reports it
@@ -210,7 +225,7 @@ class VoiceStreamService:
                     turn.voice = config.voice or bound_session.voice
                 else:
                     turn.voice = config.voice
-                self._require_configured()
+                self._require_configured(bound_session)
                 await self._send(turn, ready_event(
                     request_id=request_id, session_id=turn.session_id, language=turn.language, sample_rate=config.sample_rate,
                 ))
@@ -250,11 +265,21 @@ class VoiceStreamService:
     def _outcome(exc: AppError) -> str:
         return "timeout" if isinstance(exc, VoiceTurnTimeoutError) else "failed"
 
-    def _require_configured(self) -> None:
-        """Configuration problems are fatal before any billable work starts."""
-        if self._chat.model is None:
+    # ------------------------------------------------------------------ per-session provider overrides (the user's own keys)
+
+    def _stt_provider_for(self, session) -> Any | None:
+        return session_providers.stt_for(session, self._stt.provider, self._s)
+
+    def _tts_provider_for(self, session) -> Any | None:
+        return session_providers.tts_for(session, self._tts.provider, self._s)
+
+    def _require_configured(self, session) -> None:
+        """Configuration problems are fatal before any billable work starts. A session's own provider overrides
+        count: a user who connected their keys does not need the deployment's to be set."""
+        llm = self._chat.provider_for(session) if session is not None else self._chat._provider
+        if llm is None:
             raise StageFailure("llm", LLMNotConfiguredError())
-        if not self._tts.configured:
+        if self._tts_provider_for(session) is None:
             raise StageFailure("tts", TtsNotConfiguredError())
 
     # ------------------------------------------------------------------ step 1: config and the user's words
@@ -305,16 +330,18 @@ class VoiceStreamService:
     async def _transcribe_phase(self, turn: _Turn, config: VoiceConfigMessage, first_chunk: bytes) -> str:
         if config.sample_rate is None:
             raise VoiceInvalidConfigError("sample_rate is required in the config message when sending audio.")
-        if not self._stt.configured:
+        session = self._chat._store.get(turn.session_id)
+        provider = self._stt_provider_for(session)
+        if provider is None:
             raise StageFailure("stt", SttNotConfiguredError())
         audio = AudioFormat(config.encoding, config.sample_rate, config.channels)
         try:
             async with self._stt.limiter.slot():  # held only while transcribing: released before Gemini starts
-                session = await self._stt.provider.open(language=config.language, audio=audio)
+                stt_session = await provider.open(language=config.language, audio=audio)
                 try:
-                    finals = await self._transcribe(turn, session, audio, first_chunk)
+                    finals = await self._transcribe(turn, stt_session, audio, first_chunk)
                 finally:
-                    await session.aclose()  # closes the provider connection before the slot is released
+                    await stt_session.aclose()  # closes the provider connection before the slot is released
         except VoiceError:
             raise
         except AppError as exc:
@@ -501,7 +528,11 @@ class VoiceStreamService:
                 await self._tts_failed(turn, AppError())
 
     async def _speak(self, turn: _Turn, sentence: str, index: int) -> None:
-        chunks = self._tts.prepare(text=sentence, language=turn.language, voice=turn.voice)  # validates; may raise
+        session = self._chat._store.get(turn.session_id)
+        provider = self._tts_provider_for(session)
+        if provider is None:
+            raise TtsNotConfiguredError()
+        chunks = self._tts.prepare_for(provider, text=sentence, language=turn.language, voice=turn.voice)  # validates; may raise
         started, size = False, 0
         try:
             async for chunk in chunks:
@@ -509,7 +540,7 @@ class VoiceStreamService:
                     started = True
                     if turn.first_audio_ms is None:
                         turn.first_audio_ms = (self._clock() - turn.started) * 1000
-                    await self._send(turn, audio_start_event(index, self._tts.content_type))
+                    await self._send(turn, audio_start_event(index, provider.content_type))
                 size += len(chunk)
                 turn.audio_bytes += len(chunk)
                 await self._send(turn, binary=chunk)

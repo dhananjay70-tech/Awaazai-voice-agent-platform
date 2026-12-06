@@ -26,15 +26,17 @@ async def create_voice_session(payload: VoiceSessionCreateRequest, request: Requ
     Backend (as that user). It is kept in memory for the session only and is never logged or returned.
     """
     service: VoiceStreamService = request.app.state.voice_service
+    token = _bearer_token(request)
     result = service.create_session(
         session_id=payload.session_id,
         agent_id=payload.agent_id,
         system_prompt=payload.system_prompt,
         language=payload.language,
         voice=payload.voice,
-        knowledge_token=_bearer_token(request),
+        knowledge_token=token,
         test_mode=payload.test_mode,
     )
+    await service.attach_runtime_overrides(result["session_id"], token)  # the user's own LLM/STT/TTS keys, if connected
     return VoiceSessionResponse(**result)
 
 

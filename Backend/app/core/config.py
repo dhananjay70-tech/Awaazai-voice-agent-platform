@@ -113,6 +113,11 @@ class Settings(BaseSettings):
     rate_limit_telephony_provision_max: int = Field(default=5, ge=1)  # number purchases per user per window
     rate_limit_telephony_provision_window_seconds: int = Field(default=86_400, ge=1, le=86_400)
 
+    # --- Account integrations (per-user LLM / STT / TTS provider keys) ---
+    # Shared by Backend and VoiceAgent only: VoiceAgent presents it (with the user's own token) to fetch the provider
+    # overrides a session should use. Never sent to a browser. Unset = /integrations/runtime answers 503.
+    integrations_internal_secret: SecretStr | None = None
+
     # --- Automated agent tests ---
     agent_tests_turn_timeout_seconds: float = Field(default=60.0, gt=0, le=300)  # per agent reply (and for the optional AI judge)
     agent_tests_max_batch: int = Field(default=10, ge=1, le=50)  # tests per batch run
@@ -172,7 +177,7 @@ class Settings(BaseSettings):
     def blank_telephony_means_unset(cls, value):
         return None if isinstance(value, str) and not value.strip() else (value.strip() if isinstance(value, str) else value)
 
-    @field_validator("smtp_host", "smtp_username", "smtp_from", "smtp_password", "invitation_dev_links", mode="before")
+    @field_validator("smtp_host", "smtp_username", "smtp_from", "smtp_password", "invitation_dev_links", "integrations_internal_secret", mode="before")
     @classmethod
     def blank_means_unset(cls, value):
         return None if isinstance(value, str) and not value.strip() else value
@@ -209,6 +214,8 @@ class Settings(BaseSettings):
             raise ValueError("TELEPHONY_TWILIO_VOICE_WS_URL must start with wss:// (call audio is never sent unencrypted)")
         if self.telephony_internal_secret is not None and len(self.telephony_internal_secret.get_secret_value()) < 32:
             raise ValueError("TELEPHONY_INTERNAL_SECRET must be at least 32 characters")
+        if self.integrations_internal_secret is not None and len(self.integrations_internal_secret.get_secret_value()) < 32:
+            raise ValueError("INTEGRATIONS_INTERNAL_SECRET must be at least 32 characters")
         if self.environment == "production":
             if self.invitation_dev_links:
                 raise ValueError("INVITATION_DEV_LINKS must not be enabled when ENVIRONMENT=production")

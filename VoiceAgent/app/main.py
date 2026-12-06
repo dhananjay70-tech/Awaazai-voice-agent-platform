@@ -16,6 +16,8 @@ from app.errors import register_exception_handlers
 from app.knowledge import KnowledgeClient
 from app.call_events import CallEvents
 from app.history import HistoryClient, HistoryRecorder
+from app.integrations import RuntimeIntegrationsClient
+from app import runtime_providers
 from app.tools import ToolsClient
 from app.llm.base import LLMProvider
 from app.llm.fallback import FallbackProvider
@@ -173,7 +175,10 @@ def create_app(
     tools = tools_client or ToolsClient(
         settings.backend_base_url if settings.tools_enabled else None, timeout_seconds=settings.tools_timeout_seconds
     )
-    chat_service = ChatService(provider, store, settings, knowledge=knowledge, tools=tools)
+    chat_service = ChatService(
+        provider, store, settings, knowledge=knowledge, tools=tools,
+        provider_factory=lambda spec: runtime_providers.build_llm(spec, settings),  # a session's own LLM keys
+    )
     call_events = CallEvents(tools)  # "call started" / "call ended" for the agent's workflows (background, never blocking)
     chat_service.call_events = call_events
     history = HistoryRecorder(
@@ -187,14 +192,27 @@ def create_app(
     def on_session_end(session_id, session) -> None:
         call_events.session_ended(session_id, session)
         history.session_ended(session_id)
+        for built in getattr(session, "runtime_providers", []):  # close the session's own provider connections
+            aclose = getattr(built, "aclose", None)
+            if aclose is not None:
+                try:
+                    asyncio.get_running_loop().create_task(aclose())
+                except RuntimeError:
+                    pass
+        session.runtime_providers = []
 
     store.on_end = on_session_end
     stt_service = SttStreamService(stt_provider if stt_provider is not None else build_stt_provider(settings), settings)
     tts_service = TtsService(tts_provider if tts_provider is not None else build_tts_provider(settings), settings)
-    voice_service = VoiceStreamService(settings, stt_service, chat_service, tts_service)
+    integrations_client = RuntimeIntegrationsClient(
+        settings.backend_base_url,
+        settings.integrations_internal_secret.get_secret_value() if settings.integrations_internal_secret else None,
+    )
+    voice_service = VoiceStreamService(settings, stt_service, chat_service, tts_service, integrations=integrations_client)
     telephony_service = TelephonySessions(
         settings, chat_service, stt_service, tts_service,
         telephony_backend or TelephonyBackend(settings.backend_base_url, settings.telephony_internal_secret.get_secret_value() if settings.telephony_internal_secret else None),
+        integrations=integrations_client,
     )
 
     @asynccontextmanager

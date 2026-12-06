@@ -282,6 +282,33 @@ export function resetApi() {
       { provider: 'groq', model: 'qwen/qwen3.8-27b', priority: 2, configured: true, state: 'available', cooldown_remaining_seconds: 0, last_failure: null },
     ],
   })
+  vi.mocked(api.integrations.catalog).mockReset().mockResolvedValue({
+    secrets_configured: true,
+    runtime_configured: true,
+    providers: [
+      {
+        key: 'openai_llm',
+        title: 'OpenAI',
+        description: 'GPT language models',
+        kind: 'llm',
+        credentials: [{ name: 'api_key', label: 'API key', help: 'sk-...' }],
+        settings: [],
+        setup_help: null,
+        connection: null,
+      },
+      {
+        key: 'deepgram_stt',
+        title: 'Deepgram',
+        description: 'Speech-to-text',
+        kind: 'stt',
+        credentials: [{ name: 'api_key', label: 'API key', help: 'Token' }],
+        settings: [],
+        setup_help: null,
+        connection: { status: 'connected', account_label: 'acct-1', validated_at: '2026-01-01T00:00:00Z', error_message: null },
+      },
+    ],
+  })
+  for (const name of ['connect', 'revalidate', 'disconnect']) vi.mocked(api.integrations[name]).mockReset()
 }
 
 export function signIn() {

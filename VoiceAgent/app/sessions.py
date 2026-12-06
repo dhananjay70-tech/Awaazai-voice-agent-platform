@@ -19,6 +19,7 @@ import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 from app.errors import SessionBusyError, SessionLimitError
 from app.llm.base import ChatMessage
@@ -46,6 +47,14 @@ class Session:
         self.call_started = False  # "call started" was reported for this session (once)
         self.call_ended = False  # "call ended" was reported for this session (once)
         self.last_tools: dict | None = None  # what the tool phase did in the most recent turn (names + statuses)
+        # Per-user provider overrides fetched from the Backend's /integrations/runtime (the user's own keys).
+        # {"llm": {...}, "stt": {...}, "tts": {...}} with each value None or a spec dict; None = deployment providers.
+        self.provider_overrides: dict[str, Any] | None = None
+        # Lazily-built provider objects for this session's overrides, closed when the session ends.
+        self.runtime_llm: Any = None
+        self.runtime_stt: Any = None
+        self.runtime_tts: Any = None
+        self.runtime_providers: list[Any] = []  # every built provider, for cleanup on session end
 
     def messages(self) -> list[ChatMessage]:
         return list(self._history)  # a copy: callers cannot mutate stored history
