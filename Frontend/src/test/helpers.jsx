@@ -274,7 +274,13 @@ export function resetApi() {
     ],
   })
   vi.mocked(api.voiceAgent.previewVoice).mockReset().mockResolvedValue(new Blob(['mp3'], { type: 'audio/mpeg' }))
-  vi.mocked(api.voiceAgent.status).mockReset().mockResolvedValue({ configured: true, status: 'ok', detail: null })
+  vi.mocked(api.voiceAgent.status).mockReset().mockResolvedValue({ configured: true, status: 'ok', detail: null, ws_url: 'ws://127.0.0.1:8001/voice/stream' })
+  vi.mocked(api.voiceAgent.createSession).mockReset().mockResolvedValue({
+    session_id: 'sess-1', agent_id: null, language: 'english', voice: null,
+    ws_url: 'wss://voice.test/voice/stream', ws_token: 'ticket-1', ws_token_expires_at: 1893456000,
+    knowledge_enabled: false, knowledge_problem: null, history_enabled: true, history_problem: null,
+  })
+  vi.mocked(api.voiceAgent.endSession).mockReset().mockResolvedValue({ ended: true })
   vi.mocked(api.voiceAgent.llmStatus).mockReset().mockResolvedValue({
     status: 'ok',
     providers: [

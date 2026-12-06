@@ -17,8 +17,9 @@ export function isLoopbackVoiceUrl(urlString) {
 }
 
 /**
- * The voice endpoint has no authentication of its own, so the rules are:
- *  - wss:// anywhere: the deployed service (TLS protects the audio and the bearer token sent at session setup).
+ * Sessions are created through the Main Backend, which returns a short-lived ticket the config message carries;
+ * the rules for the socket address itself are:
+ *  - wss:// anywhere: the deployed service (TLS protects the audio and the session ticket).
  *    The service additionally refuses WebSocket connections whose Origin is not in its STT_ALLOWED_ORIGINS.
  *  - ws:// only on loopback: an unencrypted socket must never leave this machine.
  * Returns { ok, url } or { ok: false, reason }.
@@ -43,9 +44,10 @@ export function validateVoiceUrl(value) {
   return { ok: true, url: url.toString() }
 }
 
-export function buildConfigMessage({ language, sampleRate = null, sessionId = null }) {
+export function buildConfigMessage({ language, sampleRate = null, sessionId = null, sessionToken = null }) {
   const message = { type: 'config', language }
   if (sessionId) message.session_id = sessionId
+  if (sessionToken) message.session_token = sessionToken
   if (sampleRate) message.sample_rate = sampleRate
   return message
 }

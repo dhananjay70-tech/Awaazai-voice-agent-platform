@@ -12,6 +12,7 @@
 export const initialState = Object.freeze({
   phase: 'idle',
   sessionId: null,
+  sessionToken: null, // short-lived ticket for this session, sent as `session_token` in the WS config message
   requestId: null,
   language: null,
   partial: '', // the current interim hypothesis
@@ -26,7 +27,7 @@ export const initialState = Object.freeze({
 
 /** A new turn: keep the conversation (session id) but clear everything else. */
 export function beginTurn(state, { language, phase }) {
-  return { ...initialState, phase, sessionId: state.sessionId, language }
+  return { ...initialState, phase, sessionId: state.sessionId, sessionToken: state.sessionToken, language }
 }
 
 export function withPhase(state, phase) {

@@ -125,6 +125,8 @@ class Settings(BaseSettings):
     agent_tests_max_per_user: int = Field(default=200, ge=1)
     rate_limit_agent_test_run_max: int = Field(default=60, ge=1)  # runs per user per window; each one calls the AI model
     rate_limit_agent_test_run_window_seconds: int = Field(default=3600, ge=1, le=86_400)
+    rate_limit_voice_session_max: int = Field(default=60, ge=1)  # browser voice sessions per user per window
+    rate_limit_voice_session_window_seconds: int = Field(default=3600, ge=1, le=86_400)
     analytics_max_range_days: int = Field(default=366, ge=1, le=3650)
 
     # --- Workspaces, invitations and email ---

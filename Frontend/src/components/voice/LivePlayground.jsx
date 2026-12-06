@@ -1,6 +1,6 @@
 import { Eraser, Mic, Play, RotateCcw, Send, Square, StopCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { session as authSession } from '../../auth/session.js'
+import { api } from '../../api/index.js'
 import { useMicrophonePermission } from '../../hooks/useMicrophonePermission.js'
 import { PLAYGROUND_STATES, playgroundStateKey, turnToEntry } from '../../voice/playgroundState.js'
 import { useVoiceClient } from '../../voice/useVoiceClient.js'
@@ -40,17 +40,16 @@ export default function LivePlayground({ url, voiceLanguage, agentName, language
   const nextId = useRef(1)
   const logRef = useRef(null)
 
-  // With a saved agent, each new conversation is first bound to it (its prompt and knowledge); without one it is a
-  // general test. The signed-in token goes only to the local voice service, which uses it to read this agent's knowledge.
-  const [grounding, setGrounding] = useState(null) // what VoiceAgent said about knowledge when it prepared the session
-  const prepareSession = agent
-    ? async (language) => {
-        const info = await createAgentSession({ wsUrl: url, agent, voiceLanguage: language, token: authSession.getToken() })
-        setGrounding(info)
-        return info.sessionId
-      }
-    : undefined
-  const reportCallEnd = agent ? (sessionId) => endAgentSession({ wsUrl: url, sessionId }) : undefined // a saved-agent conversation ending triggers its call-ended workflows
+  // Every conversation is created through the Main Backend (POST /voice/sessions), which binds it to the agent when
+  // one is selected and returns the WebSocket URL plus a short-lived session ticket. The browser never calls the
+  // voice service's session API directly, and the signed-in token is only forwarded server-to-server.
+  const [grounding, setGrounding] = useState(null) // what the voice service said about knowledge when it prepared the session
+  const prepareSession = async (language) => {
+    const info = await createAgentSession({ agent, voiceLanguage: language, client: api.voiceAgent })
+    if (agent) setGrounding(info)
+    return { sessionId: info.sessionId, sessionToken: info.sessionToken }
+  }
+  const reportCallEnd = (sessionId) => endAgentSession({ sessionId, client: api.voiceAgent }) // ending triggers the agent's call-ended workflows
 
   const { state, busy, speaking, start, stop, cancel, sendText, newConversation } = useVoiceClient(url, {
     prepareSession,

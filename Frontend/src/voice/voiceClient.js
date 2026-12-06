@@ -26,9 +26,10 @@ export class VoiceClient {
    * @param {string} options.url                 ws://127.0.0.1:8001/voice/stream (validated: loopback only)
    * @param {(state: object) => void} options.onChange
    * @param {object} options.deps                { WebSocket, startCapture, createPlayer, setTimeout, clearTimeout, origin }
-   * @param {(language: string) => Promise<string|null>} [options.prepareSession]
-   *        Optional. Called once before the first turn of a conversation to bind it to a saved agent; returns the
-   *        session id to use. When it throws, the turn fails (it never silently falls back to a generic assistant).
+   * @param {(language: string) => Promise<string|{sessionId: string, sessionToken?: string|null}|null>} [options.prepareSession]
+   *        Optional. Called once before the first turn of a conversation to create it through the Main Backend;
+   *        returns the session id (and, when the voice service issued one, its short-lived session ticket) to use.
+   *        When it throws, the turn fails (it never silently falls back to a generic assistant).
    */
   constructor({ url, onChange = () => {}, deps = {}, prepareSession = null, endSession = null }) {
     this.url = url
@@ -126,7 +127,7 @@ export class VoiceClient {
     const turn = this.turn
     this.queue.stop()
     if (turn) this.#teardown(turn)
-    this.#set({ ...initialState, sessionId: this.state.sessionId })
+    this.#set({ ...initialState, sessionId: this.state.sessionId, sessionToken: this.state.sessionToken })
   }
 
   /** Forget the conversation: the next turn starts a fresh server session. */
@@ -177,13 +178,18 @@ export class VoiceClient {
     return false
   }
 
-  /** Bind the conversation to its agent first (only at its start), then open the socket. */
+  /** Create the conversation through the Main Backend first (only at its start), then open the socket. */
   async #prepareThenConnect(turn) {
     if (this.prepareSession && !this.state.sessionId) {
       try {
-        const sessionId = await this.prepareSession(turn.language)
+        const prepared = await this.prepareSession(turn.language)
         if (turn.ended || this.turn !== turn) return // cancelled while the session was being prepared
-        if (sessionId) this.#set({ ...this.state, sessionId })
+        if (prepared) {
+          // A plain string is the session id (older callers); an object may also carry the session ticket.
+          const sessionId = typeof prepared === 'string' ? prepared : prepared.sessionId
+          const sessionToken = typeof prepared === 'object' && prepared !== null ? prepared.sessionToken ?? null : null
+          if (sessionId) this.#set({ ...this.state, sessionId, sessionToken })
+        }
       } catch (error) {
         if (this.turn === turn) this.#fail(turn, 'session_failed', error?.message || 'The voice service could not prepare this agent.')
         return
@@ -207,6 +213,7 @@ export class VoiceClient {
       const config = buildConfigMessage({
         language: turn.language,
         sessionId: this.state.sessionId,
+        sessionToken: this.state.sessionToken,
         sampleRate: turn.mode === 'audio' ? turn.sampleRate : null,
       })
       this.#send(turn, JSON.stringify(config))

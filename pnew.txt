@@ -1,0 +1,144 @@
+# Implement Production-Ready Backend-Mediated Voice Session Architecture in AwaazAI
+
+I want to upgrade my existing AwaazAI voice agent platform to a professional, secure production architecture.
+
+## Target Architecture
+
+Frontend (Vercel)
+→ Main Backend (Render)
+→ VoiceAgent Service (Render)
+→ STT → LLM → TTS
+
+The frontend must not directly create unauthorized voice sessions or access database credentials, AI provider API keys, or internal service secrets.
+
+## 1. Frontend — Vercel
+
+- Frontend must authenticate users through the Main Backend.
+- When the user clicks Talk, frontend must request a voice session from the Main Backend.
+- Frontend must not directly call the VoiceAgent HTTP session-creation endpoint.
+- Frontend must not contain provider API keys or internal secrets.
+- Remove hardcoded localhost URLs from production configuration.
+- Keep localhost URLs only for local development.
+- Use HTTPS for API requests and WSS for real-time audio.
+
+## 2. Main Backend — Render
+
+Implement a secure authenticated endpoint for voice session creation, for example:
+
+POST /api/v1/voice/sessions
+
+The endpoint must:
+
+- Authenticate the logged-in user.
+- Verify that the requested agent belongs to the user or that the user has permission to access it.
+- Load the agent configuration securely from the database.
+- Validate the agent's status and voice settings.
+- Create a session through the VoiceAgent service using server-to-server authentication.
+- Generate a short-lived, securely signed voice-session authorization token.
+- Return only the information required by the browser to connect to the voice session.
+- Never expose AI provider credentials, internal service secrets, or database credentials.
+
+Add session lifecycle endpoints if needed:
+
+- Create session
+- Get session status
+- End session
+
+Use the existing authentication system and API conventions.
+
+## 3. VoiceAgent — Render
+
+The VoiceAgent service must:
+
+- Accept session creation only from the authorized Main Backend.
+- Authenticate backend-to-VoiceAgent requests using a secure internal secret or the existing secure authentication mechanism.
+- Validate the session authorization token when the browser connects through WebSocket.
+- Verify token expiry, session ID, agent ID, and user/session permissions.
+- Reject expired, invalid, or unauthorized sessions.
+- Prevent unauthorized users from connecting to another user's session.
+- Avoid exposing internal secrets in responses or logs.
+- Keep the existing STT, VAD, streaming LLM, tool calling, and TTS pipeline unchanged.
+
+## 4. Secure Real-Time WebSocket
+
+Real-time audio should use this flow:
+
+1. Frontend requests a session from the Main Backend.
+2. Backend authenticates the user and creates an authorized session with VoiceAgent.
+3. Backend returns a short-lived session token and the secure WSS connection details.
+4. Browser connects to VoiceAgent using WSS with the session authorization.
+5. VoiceAgent validates the authorization before accepting audio.
+6. Audio streams through the existing STT → LLM → TTS pipeline.
+7. The browser receives the streamed audio response.
+
+Do not route every audio packet through the Main Backend unless the existing architecture requires it. The Main Backend should control authorization and session creation; VoiceAgent should handle real-time audio.
+
+Do not put long-lived API keys or internal secrets in browser WebSocket URLs or frontend environment variables.
+
+## 5. Environment Variables
+
+Inspect the existing configuration before adding or renaming variables.
+
+Document the exact required variables for:
+
+### Vercel
+- VITE_API_URL
+
+Do not require a permanent VoiceAgent URL in the frontend if the backend can return the authorized WSS session connection details.
+
+### Main Backend — Render
+- VOICE_AGENT_BASE_URL
+- Existing backend-to-VoiceAgent authentication secret
+- Existing database and authentication variables
+
+### VoiceAgent — Render
+- Existing backend authentication secret
+- Existing provider API keys
+- Production environment settings
+- Allowed frontend origin for WebSocket Origin validation
+
+Use the exact variable names already supported by the code wherever possible. Do not create duplicate or conflicting configuration names.
+
+## 6. Security and Reliability
+
+- Use short-lived session authorization.
+- Validate WebSocket Origin against the production frontend domain.
+- Add reasonable session expiration and cleanup.
+- Prevent replay or reuse of session tokens where practical.
+- Apply request validation and rate limiting to session creation.
+- Use safe error messages without exposing secrets.
+- Add useful health and readiness endpoints.
+- Ensure CORS is configured correctly on the Main Backend.
+- Ensure VoiceAgent WebSocket connections use WSS in production.
+
+## 7. Testing
+
+Add tests covering:
+
+- Unauthenticated session creation is rejected.
+- User cannot access another user's agent.
+- Invalid or expired session token is rejected.
+- Unauthorized WebSocket connection is rejected.
+- Valid session can connect successfully.
+- Frontend calls the Main Backend session endpoint.
+- Frontend no longer creates sessions directly through VoiceAgent.
+- Production configuration does not fall back to localhost.
+
+Run the existing backend, frontend, and VoiceAgent test suites. Do not break existing authentication, agent management, telephony, or voice functionality.
+
+## 8. Deliverables
+
+After implementation, report:
+
+1. Exact session request flow.
+2. Files changed.
+3. API endpoints added or modified.
+4. Environment variables required for Vercel and each Render service.
+5. Database migrations required, if any.
+6. Deployment steps.
+7. Tests executed and results.
+8. Any remaining security limitations.
+
+Do not claim production is working until the deployed frontend successfully creates an authorized session and establishes a real WSS voice connection.
+
+Inspect the complete existing codebase first. Reuse existing services and security utilities. Do not introduce LiveKit, Docker, Prisma, Redis, or TypeScript. Do not replace the existing voice pipeline.

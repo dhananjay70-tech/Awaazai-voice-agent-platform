@@ -55,6 +55,9 @@ class Session:
         self.runtime_stt: Any = None
         self.runtime_tts: Any = None
         self.runtime_providers: list[Any] = []  # every built provider, for cleanup on session end
+        # Set when the session was created by the Main Backend (internal secret): the browser must then present
+        # the short-lived ws ticket minted for this session in the WS config message. Unset = dev/test path, no ticket needed.
+        self.ws_auth_required = False
 
     def messages(self) -> list[ChatMessage]:
         return list(self._history)  # a copy: callers cannot mutate stored history

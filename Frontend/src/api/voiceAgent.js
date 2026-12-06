@@ -23,5 +23,15 @@ export function voiceAgentApi(client) {
       if (text) body.text = text
       return client.request('/voice-agent/voices/preview', { ...options, method: 'POST', body, responseType: 'blob' })
     },
+    // POST /voice/sessions -> { session_id, ws_url, ws_token, ws_token_expires_at, knowledge_enabled, ... }
+    // The Main Backend creates the session on the voice service server-to-server (the browser never calls it
+    // directly) and returns the WebSocket URL plus the short-lived ticket the config message must carry.
+    createSession(body, options) {
+      return client.request('/voice/sessions', { ...options, method: 'POST', body })
+    },
+    // POST /voice/sessions/end -> { ended: bool }. Best effort: the backend answers 202 even if the voice service is down.
+    endSession(sessionId, options) {
+      return client.request('/voice/sessions/end', { ...options, method: 'POST', body: { session_id: sessionId } })
+    },
   }
 }

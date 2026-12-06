@@ -72,7 +72,7 @@ def test_status_not_configured(client):
 def test_status_ok(settings, database):
     voice = make_voice_agent_client(lambda request: httpx.Response(200, json={}))
     response = status_for(settings, database, voice)
-    assert response.json() == {"configured": True, "status": "ok", "detail": None}
+    assert response.json() == {"configured": True, "status": "ok", "detail": None, "ws_url": None}
 
 
 def test_status_unavailable(settings, database):

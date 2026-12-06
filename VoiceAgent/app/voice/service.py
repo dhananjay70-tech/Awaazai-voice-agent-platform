@@ -45,6 +45,7 @@ from app.errors import (
 )
 from app.limits import GenerationLimiter
 from app import session_providers
+from app.voice import tickets
 from app.schemas import MAX_MESSAGE_CHARS
 from app.streaming import DoneEvent, TokenEvent
 from app.stt.base import AudioFormat, STTSession
@@ -63,6 +64,7 @@ from app.voice.protocol import (
     VoiceTextMessage,
     VoiceTranscriptTooLongError,
     VoiceTurnTimeoutError,
+    VoiceUnauthorizedError,
     audio_end_event,
     audio_start_event,
     done_event,
@@ -225,6 +227,13 @@ class VoiceStreamService:
                     turn.voice = config.voice or bound_session.voice
                 else:
                     turn.voice = config.voice
+                if bound_session is not None and bound_session.ws_auth_required:
+                    # The session was created by the Main Backend: the browser must prove it holds the ticket
+                    # minted for THIS session. Missing, forged, expired or another session's ticket is refused.
+                    secret = self._s.telephony_internal_secret
+                    secret_value = secret.get_secret_value() if secret is not None else ""
+                    if not tickets.verify(config.session_token, turn.session_id, secret_value, now=self._clock()):
+                        raise VoiceUnauthorizedError()
                 self._require_configured(bound_session)
                 await self._send(turn, ready_event(
                     request_id=request_id, session_id=turn.session_id, language=turn.language, sample_rate=config.sample_rate,

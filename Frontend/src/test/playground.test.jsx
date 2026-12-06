@@ -2,6 +2,7 @@ import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { initialState } from '../voice/voiceState.js'
+import { api } from '../api/index.js'
 import { renderApp, resetApi } from './helpers.jsx'
 
 // The real voice hook opens WebSockets and the microphone. Here it is replaced by a controllable stand-in, so these
@@ -243,7 +244,7 @@ describe('where the playground appears', () => {
     const user = userEvent.setup()
     renderApp('/agents/a1')
     const panel = await screen.findByRole('complementary', { name: 'Test agent' })
-    await user.click(within(panel).getByRole('button', { name: 'Start session' }))
+    await user.click(await within(panel).findByRole('button', { name: 'Start session' }))
     expect(within(panel).getByRole('button', { name: 'Talk' })).toBeTruthy()
     expect(voice.start).not.toHaveBeenCalled()
   })
@@ -263,28 +264,32 @@ describe('where the playground appears', () => {
 
 
 describe('agent knowledge in a voice test', () => {
-  const sessionResponse = (body) => vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => body })))
+  const sessionResponse = (overrides = {}) =>
+    vi.mocked(api.voiceAgent.createSession).mockResolvedValue({
+      session_id: 's1', agent_id: 'a1', language: 'english', voice: null,
+      ws_url: 'ws://127.0.0.1:8001/voice/stream', ws_token: 'ticket-1', ws_token_expires_at: 1893456000,
+      knowledge_enabled: true, knowledge_problem: null, history_enabled: true, history_problem: null,
+      ...overrides,
+    })
 
-  it('binds the conversation to the saved agent and warns when its knowledge will not be used', async () => {
+  it('creates the session through the backend and warns when its knowledge will not be used', async () => {
     const user = userEvent.setup()
     await openSession(user)
-    sessionResponse({ session_id: 's1', knowledge_enabled: false, knowledge_problem: 'VoiceAgent has no BACKEND_BASE_URL (set it in VoiceAgent/.env and restart VoiceAgent)' })
-    let id
+    sessionResponse({ knowledge_enabled: false, knowledge_problem: 'the backend could not reach the knowledge service' })
+    let prepared
     await act(async () => {
-      id = await voice.prepare('english')
+      prepared = await voice.prepare('english')
     })
-    expect(id).toBe('s1')
-    const body = JSON.parse(vi.mocked(fetch).mock.calls[0][1].body)
-    expect(body).toMatchObject({ agent_id: 'a1', system_prompt: 'You are a friendly receptionist.' })
+    expect(prepared).toEqual({ sessionId: 's1', sessionToken: 'ticket-1' })
+    expect(api.voiceAgent.createSession).toHaveBeenCalledWith({ language: 'english', agent_id: 'a1' })
     const alert = await screen.findByText('This agent’s knowledge is not being used')
-    expect(alert.closest('.alert').textContent).toContain('VoiceAgent has no BACKEND_BASE_URL')
-    vi.unstubAllGlobals()
+    expect(alert.closest('.alert').textContent).toContain('the backend could not reach the knowledge service')
   })
 
   it('shows no warning when knowledge is active, and reports how many passages each answer used', async () => {
     const user = userEvent.setup()
     await openSession(user)
-    sessionResponse({ session_id: 's1', knowledge_enabled: true, knowledge_problem: null })
+    sessionResponse()
     await act(async () => {
       await voice.prepare('english')
     })

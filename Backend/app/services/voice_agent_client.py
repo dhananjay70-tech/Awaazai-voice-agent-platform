@@ -34,10 +34,25 @@ class VoiceAgentTestError(Exception):
 
 
 _CODE = re.compile(r"^[a-z0-9_]{1,40}$")
+HEALTH_PATH = "/health"  # ASSUMPTION: confirm against the VoiceAgent service when it exists
 LLM_STATUS_PATH = "/llm/status"
 VOICES_PATH = "/tts/voices"
 TTS_STREAM_PATH = "/tts/stream"
-HEALTH_PATH = "/health"  # ASSUMPTION: confirm against the VoiceAgent service when it exists
+VOICE_SESSION_PATH = "/voice/session"
+VOICE_SESSION_END_PATH = "/voice/session/end"
+VOICE_STREAM_PATH = "/voice/stream"
+
+
+def voice_ws_url(base_url: str | None) -> str | None:
+    """Browser WebSocket URL for voice turns, derived from VOICE_AGENT_BASE_URL (http->ws, https->wss)."""
+    if not base_url:
+        return None
+    base = base_url.rstrip("/")
+    if base.startswith("https://"):
+        return "wss://" + base[len("https://") :] + VOICE_STREAM_PATH
+    if base.startswith("http://"):
+        return "ws://" + base[len("http://") :] + VOICE_STREAM_PATH
+    return None
 
 
 class VoiceAgentClient:
@@ -46,11 +61,18 @@ class VoiceAgentClient:
         base_url: str | None,
         timeout_seconds: float = 5.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        internal_secret: str | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/") if base_url else None
         self._timeout = timeout_seconds
         self._transport = transport  # lets tests inject a fake transport instead of real network
+        # Shared Backend<->VoiceAgent secret (TELEPHONY_INTERNAL_SECRET). Sent as X-Internal-Secret so the
+        # voice service knows session creation/termination comes from this backend, not a browser.
+        self._internal_secret = internal_secret
         self._client: httpx.AsyncClient | None = None
+
+    def _internal_headers(self) -> dict[str, str]:
+        return {"X-Internal-Secret": self._internal_secret} if self._internal_secret else {}
 
     @property
     def configured(self) -> bool:
@@ -166,6 +188,7 @@ class VoiceAgentClient:
         if not self.configured:
             raise VoiceAgentTestError("voice_agent_not_configured", "The voice service is not configured (VOICE_AGENT_BASE_URL), so tests cannot run.")
         headers = {"Authorization": f"Bearer {token}"} if token else {}
+        headers.update(self._internal_headers())
         try:
             response = await self._http().post(path, json=body, headers=headers, timeout=timeout)
         except httpx.TimeoutException:
@@ -212,6 +235,64 @@ class VoiceAgentClient:
             await self._test_post("/voice/session/end", {"session_id": session_id}, 5.0)
         except VoiceAgentTestError:
             pass
+
+    # ------------------------------------------------------------------ browser voice sessions (backend-mediated)
+
+    async def _session_post(self, path: str, body: dict[str, Any], headers: dict[str, str], timeout: float) -> dict[str, Any]:
+        try:
+            response = await self._http().post(path, json=body, headers=headers, timeout=timeout)
+        except httpx.TimeoutException as exc:
+            raise VoiceAgentTimeoutError() from exc
+        except httpx.HTTPError as exc:
+            raise VoiceAgentUnavailableError() from exc
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        if response.status_code >= 400:
+            error = data.get("error", {}) if isinstance(data, dict) else {}
+            raise VoiceAgentUpstreamError(
+                response.status_code,
+                error.get("code") if isinstance(error, dict) else None,
+                error.get("message") if isinstance(error, dict) else None,
+            )
+        if not isinstance(data, dict):
+            raise VoiceAgentUnavailableError("VoiceAgent returned an unreadable session response")
+        return data
+
+    async def open_voice_session(
+        self,
+        *,
+        user_token: str,
+        agent_id: str | None,
+        system_prompt: str | None,
+        language: str,
+        voice: str | None,
+        timeout: float = 60.0,
+    ) -> dict[str, Any]:
+        """Create a browser voice session server-to-server.
+
+        The user's bearer token is forwarded so VoiceAgent can scope knowledge/integrations lookups to that
+        user; X-Internal-Secret proves the call comes from this backend. Returns VoiceAgent's session payload,
+        including the short-lived `ws_token` the browser must present on the WebSocket.
+        """
+        if not self.configured:
+            raise VoiceAgentUnavailableError("VoiceAgent service URL is not configured")
+        body: dict[str, Any] = {"language": language}
+        if agent_id:
+            body["agent_id"] = agent_id
+        if system_prompt:
+            body["system_prompt"] = system_prompt
+        if voice:
+            body["voice"] = voice
+        headers = {"Authorization": f"Bearer {user_token}", **self._internal_headers()}
+        return await self._session_post(VOICE_SESSION_PATH, body, headers, timeout)
+
+    async def end_voice_session(self, session_id: str, timeout: float = 10.0) -> dict[str, Any]:
+        """Tell VoiceAgent the browser conversation ended (internal-secret auth, best effort upstream)."""
+        if not self.configured:
+            raise VoiceAgentUnavailableError("VoiceAgent service URL is not configured")
+        return await self._session_post(VOICE_SESSION_END_PATH, {"session_id": session_id}, self._internal_headers(), timeout)
 
     async def aclose(self) -> None:
         if self._client is not None:

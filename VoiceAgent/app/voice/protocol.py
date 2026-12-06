@@ -61,6 +61,13 @@ class VoiceInvalidConfigError(VoiceError):
     close_code = 1008
 
 
+class VoiceUnauthorizedError(VoiceError):
+    status_code = 401
+    code = "voice_unauthorized"
+    message = "This voice session requires a valid session ticket. Create the session through the main backend."
+    close_code = 1008
+
+
 class VoiceInvalidMessageError(VoiceError):
     status_code = 422
     code = "voice_invalid_message"
@@ -109,6 +116,9 @@ class VoiceConfigMessage(BaseModel):
     type: Literal["config"]
     language: Language = "hinglish"
     session_id: str | None = Field(default=None, pattern=SESSION_ID_PATTERN)
+    # Short-lived ticket minted by this service for sessions created through the Main Backend. Required (and
+    # verified) only for sessions flagged ws_auth_required; ignored otherwise.
+    session_token: str | None = Field(default=None, max_length=512)
     encoding: Literal["linear16"] = AUDIO_ENCODING
     sample_rate: int | None = None
     channels: int = 1
@@ -151,6 +161,10 @@ class VoiceSessionResponse(BaseModel):
     knowledge_problem: str | None = None
     history_enabled: bool = False
     history_problem: str | None = None
+    # Present only when the session was created by the Main Backend: the browser must send `ws_token` back as
+    # `session_token` in the WS config message. Both are None for sessions created without internal auth.
+    ws_token: str | None = None
+    ws_token_expires_at: int | None = None
 
 
 class VoiceTextMessage(BaseModel):

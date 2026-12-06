@@ -90,6 +90,9 @@ class RateLimiter:
         self.knowledge_search_rule = Rule(
             "knowledge:search", settings.rate_limit_knowledge_search_max, settings.rate_limit_knowledge_search_window_seconds
         )
+        self.voice_session_rule = Rule(
+            "voice:sessions", settings.rate_limit_voice_session_max, settings.rate_limit_voice_session_window_seconds
+        )
 
     # --- what the routes call ---
 
@@ -134,6 +137,10 @@ class RateLimiter:
 
     def check_knowledge_search(self, user_id: str) -> None:
         self.hit(self.knowledge_search_rule, user_id)
+
+    def check_voice_session(self, user_id: str) -> None:
+        """Every browser voice session reserves capacity on the voice service."""
+        self.hit(self.voice_session_rule, user_id)
 
     # --- internals ---
 

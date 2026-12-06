@@ -373,6 +373,23 @@ test('with prepareSession the conversation is bound to its agent once, before th
   assert.equal(ctx.ws().jsonSent[0].session_id, 'agent-session-1')
 })
 
+test('a prepared session object carries its ticket into the config message', async () => {
+  const ctx = setup()
+  ctx.client.prepareSession = async () => ({ sessionId: 'agent-session-1', sessionToken: 'ticket-xyz' })
+  ctx.client.sendText('hello', { language: 'english' })
+  await tick()
+  const ws = ctx.ws()
+  ws.open()
+  assert.deepEqual(ws.jsonSent[0], { type: 'config', language: 'english', session_id: 'agent-session-1', session_token: 'ticket-xyz' })
+  // the ticket survives across turns of the same conversation
+  ws.receive({ type: 'ready', request_id: 'r', session_id: 'agent-session-1', language: 'english', sample_rate: null })
+  ws.receive({ type: 'done', request_id: 'r', session_id: 'agent-session-1', model: 'm', language: 'english', audio_complete: true, sentences: 0, audio_bytes: 0 })
+  ctx.client.sendText('again', { language: 'english' })
+  await tick()
+  ctx.ws().open()
+  assert.equal(ctx.ws().jsonSent[0].session_token, 'ticket-xyz')
+})
+
 test('a failed preparation ends the turn with a clear error and never opens a generic session', async () => {
   const ctx = setup()
   ctx.client.prepareSession = async () => {

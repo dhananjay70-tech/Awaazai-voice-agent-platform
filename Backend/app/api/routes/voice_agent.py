@@ -3,7 +3,8 @@ from typing import Literal
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.dependencies import CurrentUser, VoiceAgentDep
+from app.api.dependencies import CurrentUser, SettingsDep, VoiceAgentDep
+from app.services.voice_agent_client import voice_ws_url
 from app.core.errors import (
     VoiceAgentTimeoutError,
     VoiceAgentUnavailableError,
@@ -21,6 +22,8 @@ class VoiceAgentStatus(BaseModel):
     configured: bool
     status: Literal["ok", "not_configured", "unavailable", "timeout"]
     detail: str | None = None
+    # Browser WebSocket URL derived from VOICE_AGENT_BASE_URL; the frontend uses it instead of its own env var.
+    ws_url: str | None = None
 
 
 class LlmProviderStatus(BaseModel):
@@ -61,17 +64,18 @@ async def voice_agent_llm_status(_: CurrentUser, client: VoiceAgentDep) -> LlmSt
 
 
 @router.get("/status", response_model=VoiceAgentStatus)
-async def voice_agent_status(_: CurrentUser, client: VoiceAgentDep) -> VoiceAgentStatus:
+async def voice_agent_status(_: CurrentUser, client: VoiceAgentDep, settings: SettingsDep) -> VoiceAgentStatus:
     """Report whether the VoiceAgent service is reachable. Always 200; the body carries the result."""
+    ws_url = voice_ws_url(settings.voice_agent_base_url) if client.configured else None
     if not client.configured:
         return VoiceAgentStatus(configured=False, status="not_configured", detail="VOICE_AGENT_BASE_URL is not set")
     try:
         await client.health()
     except VoiceAgentTimeoutError as exc:
-        return VoiceAgentStatus(configured=True, status="timeout", detail=exc.message)
+        return VoiceAgentStatus(configured=True, status="timeout", detail=exc.message, ws_url=ws_url)
     except VoiceAgentUnavailableError as exc:
-        return VoiceAgentStatus(configured=True, status="unavailable", detail=exc.message)
-    return VoiceAgentStatus(configured=True, status="ok")
+        return VoiceAgentStatus(configured=True, status="unavailable", detail=exc.message, ws_url=ws_url)
+    return VoiceAgentStatus(configured=True, status="ok", ws_url=ws_url)
 
 
 class VoiceEntry(BaseModel):

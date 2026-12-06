@@ -233,7 +233,7 @@ describe('voice testing pages', () => {
   it('the agent voice test page shows the playground for that agent without connecting', async () => {
     renderApp('/agents/a1/talk')
     expect(await screen.findByRole('button', { name: 'Start session' })).toBeTruthy()
-    expect(screen.getByText(/Local development test with the saved agent/i)).toBeTruthy()
+    expect(screen.getByText(/created through the backend/i)).toBeTruthy()
     expect(screen.getByText(/searches its attached knowledge for every question/i)).toBeTruthy()
     expect(screen.getByText('Idle')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Back to the studio' }).getAttribute('href')).toBe('/agents/a1')

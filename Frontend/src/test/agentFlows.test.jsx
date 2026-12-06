@@ -144,7 +144,7 @@ describe('agent studio layout', () => {
       expect(screen.getByRole('heading', { name: heading })).toBeTruthy()
     }
     const panel = screen.getByRole('complementary', { name: 'Test agent' })
-    expect(within(panel).getByRole('button', { name: 'Start session' })).toBeTruthy()
+    expect(await within(panel).findByRole('button', { name: 'Start session' })).toBeTruthy()
   })
 
   it('shows the agent name, status and save state in the studio bar', async () => {

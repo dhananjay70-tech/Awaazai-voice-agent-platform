@@ -207,20 +207,21 @@ Inbound phone calls reach an agent through the user's **own Plivo account**. Pli
 
 **Configuration (Render).** Backend: `TOOLS_ENCRYPTION_KEY`, `TELEPHONY_PUBLIC_BASE_URL=https://<backend>.onrender.com`, `TELEPHONY_VOICE_WS_URL=wss://<voiceagent>.onrender.com/telephony/plivo/stream`, `TELEPHONY_INTERNAL_SECRET` (32+ random characters). VoiceAgent: the **same** `TELEPHONY_INTERNAL_SECRET`, `BACKEND_BASE_URL=https://<backend>.onrender.com`, plus its Deepgram (STT) and Sarvam/Deepgram (TTS) and LLM keys. Render terminates TLS, so `https://` and `wss://` work without extra setup; plain `http://`/`ws://` are rejected at startup. For **local** development Plivo cannot reach `localhost`: expose the backend and VoiceAgent with a tunnel (e.g. ngrok) and put the tunnel's https/wss URLs in these settings; keep a separate `.env` for production. Never put any of these in a `VITE_` variable. Signature verification uses `TELEPHONY_PUBLIC_BASE_URL` + the request path, so it must be exactly the public address Plivo calls.
 
-**Browser voice sessions (Playground "Talk") in production.** The browser talks to VoiceAgent *directly* — the Backend is not in that path. Three deployments must agree:
+**Browser voice sessions (Playground "Talk") in production.** The browser never calls VoiceAgent's session API directly. The flow is: `POST /api/v1/voice/sessions` (user JWT, workspace-checked, rate-limited `RATE_LIMIT_VOICE_SESSION_*`) → the Backend creates the session on VoiceAgent server-to-server (`X-Internal-Secret` = `TELEPHONY_INTERNAL_SECRET`, plus the user's bearer token forwarded for knowledge/integrations scoping) → the response carries `ws_url` (derived from `VOICE_AGENT_BASE_URL`, https→wss) and a short-lived `ws_token` → the browser opens `wss://…/voice/stream` and sends `session_token` in the config message → VoiceAgent verifies the ticket (HMAC, bound to the session id, expires with the session TTL) before running the turn. `GET /api/v1/voice-agent/status` also returns `ws_url` so the frontend needs no voice-service env var; `VITE_VOICE_AGENT_WS_URL` is only an optional override. Three deployments must agree:
 
 | Where | Variable | Production value |
 |---|---|---|
-| Vercel (frontend) | `VITE_API_URL` | `https://<backend>.onrender.com` (the main API; `/api/v1` is appended) |
-| Vercel (frontend) | `VITE_VOICE_AGENT_WS_URL` | `wss://<voiceagent>.onrender.com/voice/stream` |
-| Render (main Backend) | `VOICE_AGENT_BASE_URL` | `https://<voiceagent>.onrender.com` (status checks, voice catalogue, previews, agent tests) |
+| Vercel (frontend) | `VITE_API_URL` | `https://<backend>.onrender.com` (the main API; `/api/v1` is appended). `VITE_VOICE_AGENT_WS_URL` optional override only |
+| Render (main Backend) | `VOICE_AGENT_BASE_URL` | `https://<voiceagent>.onrender.com` (session creation, status checks, voice catalogue, previews, agent tests; also the source of the browser `ws_url`) |
+| Render (main Backend) | `TELEPHONY_INTERNAL_SECRET` | 32+ chars, **same value as VoiceAgent's** — without it VoiceAgent issues no ticket and session creation fails |
 | Render (main Backend) | `CORS_ORIGINS` | must include `https://<your-app>.vercel.app` |
 | Render (VoiceAgent service) | `BACKEND_BASE_URL` | `https://<backend>.onrender.com` (knowledge, history, integrations, telephony callbacks) |
-| Render (VoiceAgent service) | `STT_ALLOWED_ORIGINS` | must include `https://<your-app>.vercel.app` — it gates BOTH the CORS `POST /voice/session` and the WebSocket `Origin` check |
+| Render (VoiceAgent service) | `STT_ALLOWED_ORIGINS` | must include `https://<your-app>.vercel.app` — it gates the WebSocket `Origin` check |
+| Render (VoiceAgent service) | `TELEPHONY_INTERNAL_SECRET` | same value as the Backend's — when set, `POST /voice/session` and `/voice/session/end` accept only the Backend, and browser sessions require the ticket |
 | Render (VoiceAgent service) | `ENVIRONMENT` | `production` (rejects `STT_ALLOWED_ORIGINS=*`, requires real secrets) |
-| Both services | `INTEGRATIONS_INTERNAL_SECRET`, `TELEPHONY_INTERNAL_SECRET` | the same 32+ character value on each pair, as documented above |
+| Both services | `INTEGRATIONS_INTERNAL_SECRET` | the same 32+ character value on each pair, as documented above |
 
-The frontend only accepts `wss://` for non-localhost voice URLs (`ws://` stays loopback-only), and derives the session endpoint as `https://<same-host>/voice/session`. If Talk fails with "Could not reach the voice service", the message now names the host it tried — check that the VoiceAgent Render service is up (`https://<voiceagent>.onrender.com/health` returns `{"status":"ok"}`) and that `VITE_VOICE_AGENT_WS_URL` was set **before** the Vercel build (Vite bakes `VITE_` variables at build time; redeploy after changing them).
+The frontend only accepts `wss://` for non-localhost voice URLs (`ws://` stays loopback-only). If Talk fails, the error names the failing step: "could not reach the backend" (API down), a `voice_agent_*` code from `/voice/sessions` (VoiceAgent down or `VOICE_AGENT_BASE_URL`/`TELEPHONY_INTERNAL_SECRET` mismatch), or `voice_unauthorized` on the socket (stale/missing ticket — reload and retry). Verify `https://<voiceagent>.onrender.com/health` returns `{"status":"ok"}` and that the Backend's `/api/v1/voice-agent/status` reports `"ok"` with a `wss://` `ws_url`.
 
 **Provider-dashboard steps still needed (not automatable).** A Plivo account (India: India data region, INR billing and an approved KYC/compliance application before Indian numbers can be rented or used). The Auth ID/Token from the console. A number on the account (rented in the console, or here once KYC is approved). Nothing else: the Application and number routing are created by "Turn on".
 

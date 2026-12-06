@@ -100,7 +100,11 @@ def create_app(
     app.state.rate_limiter = RateLimiter(app.state.database, settings)
     app.state.email_sender = email_sender or EmailSender(settings)
     app.state.voice_agent_client = voice_agent_client or VoiceAgentClient(
-        settings.voice_agent_base_url, settings.voice_agent_timeout_seconds
+        settings.voice_agent_base_url,
+        settings.voice_agent_timeout_seconds,
+        internal_secret=(
+            settings.telephony_internal_secret.get_secret_value() if settings.telephony_internal_secret else None
+        ),
     )
 
     app.state.embedding_provider = embedding_provider or build_embedding_provider(settings)
